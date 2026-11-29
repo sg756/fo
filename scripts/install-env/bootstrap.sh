@@ -33,7 +33,7 @@ export DB_USER="${DB_USER}" DB_PASS="${DB_PASS}" DB_NAME="${DB_NAME}" MYSQL_ROOT
 bash "${SCRIPT_DIR}/install.sh"
 
 echo
-echo "==> 2/3 从 GitHub 拉取 dist-release.zip（保留 .env / logs / backup）"
+echo "==> 2/3 从 GitHub 拉取 dist-release.zip（不含 H5；保留 .env / logs / backup / apps/h5）"
 source_conf
 write_db_creds_conf ./floworder.conf
 # install 可能改写了 conf；保持 STAGE
@@ -73,11 +73,8 @@ echo
 echo "【bootstrap】完成。"
 echo "  APP_ROOT: ${APP_ROOT}"
 echo "  管理端: http://服务器IP:${PORT:-80}/"
-echo "  H5:     http://服务器IP:${PORT:-80}/h5/"
 echo "  API:    http://服务器IP:${PORT:-80}/api"
-if [[ ! -f "${APP_ROOT}/apps/h5/index.html" ]]; then
-  echo "  警告: 发布包里没有 apps/h5/index.html，H5 页面不会出现。" >&2
-fi
+echo "  本命令不安装 H5，也不覆盖已有的 apps/h5。"
 echo "  业务库: ${DB_NAME} / ${DB_USER}"
 echo "  管理员账号见 apps/api/.env 的 ADMIN_EMAIL / ADMIN_PASSWORD（仅首次 seed 写入，更新不改）。"
 echo "  再跑同一条命令即更新程序，不改私钥、助记词、JWT、ENC_KEY。"

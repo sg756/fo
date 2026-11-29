@@ -8,9 +8,9 @@ CentOS 9 一键安装 / 更新（业务库账号、业务库密码、MariaDB roo
   curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/install-env/remote-bootstrap.sh \
     | sudo bash -s -- --db-user=users_flow --db-pass='你的密码' --mysql-root-pass='你的root密码'
   也可加 --db-name=users_manager。私有仓先 export GH_TOKEN=你的PAT
-装完打开 http://服务器IP/ （PORT 默认 80），H5 为 http://服务器IP/h5/ 。
+装完打开 http://服务器IP/ （PORT 默认 80）。这条命令不含 H5。
 管理员账号：首次 seed 写入 .env 的 ADMIN_EMAIL / ADMIN_PASSWORD（模板默认 admin / 1234567）。
-再跑同一条命令即更新程序。覆盖发布包，保留 apps/api/.env 里的私钥、助记词、JWT、ENC_KEY、管理员密码，以及 logs/、backup/。
+再跑同一条命令即更新程序。覆盖后台和管理端，不安装、不覆盖 apps/h5。保留 apps/api/.env 里的私钥、助记词、JWT、ENC_KEY、管理员密码，以及 logs/、backup/。
 
 私有仓库先：
   export GH_TOKEN=你的GitHub_PAT

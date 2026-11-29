@@ -21,13 +21,13 @@
 
    下面三条命令里的账号、密码、地址都是占位，换成自己的再执行，不要把真密码写进仓库。
 
-   服务器安装 / 更新（CentOS 9，一条命令。H5 跟后台在同一进程，不用另装 nginx）：
+   服务器安装 / 更新（CentOS 9，一条命令。只装后台和管理端，不含 H5）：
    curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/install-env/remote-bootstrap.sh | sudo bash -s -- --db-user=users_flow --db-pass='你的密码' --mysql-root-pass='你的root密码'
    库名可加 --db-name=users_manager（默认即此）。私有仓先 export GH_TOKEN=你的PAT。
    --db-pass 是业务库 users_flow 的密码。--mysql-root-pass 是 MariaDB 的 root 密码，必须自己填，脚本不自动生成。
-   装完：管理端 http://服务器IP/ ，H5 http://服务器IP/h5/ ，接口 http://服务器IP/api 。
+   装完：管理端 http://服务器IP/ ，接口 http://服务器IP/api 。H5 不在这条命令里。
    管理员见服务器 apps/api/.env 的 ADMIN_EMAIL / ADMIN_PASSWORD（模板默认 admin / 1234567，只在首次写入）。
-   更新再跑同一条命令，密码填同一组。新发布包会盖上；.env 里的私钥、助记词、JWT、ENC_KEY、管理员密码保持不变。
+   更新再跑同一条命令，密码填同一组。新发布包会盖上后台和管理端；不安装、不覆盖 H5。.env 里的私钥、助记词、JWT、ENC_KEY、管理员密码保持不变。
 
    代理（GOST，CentOS 9，端口默认 1080）：
    curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/gost/install-gost-centos9.sh | sudo bash -s -- --user='你的账号' --pass='你的密码'

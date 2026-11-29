@@ -234,7 +234,7 @@ curl_github() {
 }
 
 # 从 GitHub Release 把 dist-release.zip 覆盖到 dest
-# 保留：apps/api/.env、logs/、backup/、已有 floworder.conf
+# 保留：apps/api/.env、logs/、backup/、已有 floworder.conf、apps/h5（H5 不随服务器包安装）
 fetch_github_dist() {
   local dest=$1
   local repo=${GITHUB_REPO:-sg756/fo}
@@ -278,7 +278,7 @@ fetch_github_dist() {
     return 1
   fi
 
-  echo "==> 覆盖到 ${dest}（保留 .env / logs / backup / floworder.conf）"
+  echo "==> 覆盖到 ${dest}（保留 .env / logs / backup / floworder.conf / apps/h5）"
   local keep_conf=0
   local keep_env=0
   if [[ -f "${dest}/scripts/install-env/floworder.conf" ]]; then
@@ -298,6 +298,7 @@ fetch_github_dist() {
       --exclude apps/api/node_modules \
       --exclude apps/admin/node_modules \
       --exclude scripts/install-env/floworder.conf \
+      --exclude apps/h5 \
       "${src}/" "${dest}/"
   else
     (
@@ -306,7 +307,8 @@ fetch_github_dist() {
         --exclude=apps/api/.env \
         --exclude=apps/api/node_modules \
         --exclude=apps/admin/node_modules \
-        --exclude=scripts/install-env/floworder.conf -cf - .
+        --exclude=scripts/install-env/floworder.conf \
+        --exclude=apps/h5 -cf - .
     ) | tar -C "$dest" -xf -
   fi
 

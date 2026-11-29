@@ -17,10 +17,10 @@ FlowOrder / users-manager 运维脚本总说明
 
 下面命令里的账号、密码、地址都是占位。不要把真密码、Token、服务器地址写进仓库。
 
-服务器安装 / 更新（CentOS 9。H5 与后台同一进程，打开 http://服务器IP/h5/ ）：
+服务器安装 / 更新（CentOS 9。只装后台和管理端，不含 H5）：
   curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/install-env/remote-bootstrap.sh | sudo bash -s -- --db-user=users_flow --db-pass='你的密码' --mysql-root-pass='你的root密码'
   私有仓先 export GH_TOKEN=你的PAT
-  更新再跑同一条，密码填同一组。不改 .env 里的私钥、助记词、JWT、ENC_KEY、管理员密码。
+  更新再跑同一条，密码填同一组。不安装、不覆盖 H5。不改 .env 里的私钥、助记词、JWT、ENC_KEY、管理员密码。
 
 GOST 代理（CentOS 9，端口默认 1080）：
   curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/gost/install-gost-centos9.sh | sudo bash -s -- --user='你的账号' --pass='你的密码'
