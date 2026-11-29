@@ -14,9 +14,11 @@ h5-nginx/ · 单独安装 H5（Nginx）
   curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/h5-nginx/remote-install.sh \
     | sudo bash -s -- --api-host=127.0.0.1 --api-port=80 --port=8080
 
---api-host  后台 IP 或域名。同一局域网填内网地址。不要带 http://、端口或 /api。
---api-port  后台端口。
---port      本机 Nginx 监听端口。
+--api-host  后台那台机器的 IP（跑服务器安装命令的那台），不是正在装 H5 的这台。
+            同一局域网填后台内网 IP。不要带 http://、端口或 /api。
+--api-port  后台那台机器上接口的端口。管理端是 http://后台IP/ 时，这个端口是 80。
+--port      正在执行这条命令的 H5 机器上，Nginx 对外监听的端口。
+            浏览器打开 http://这台H5机IP:这个端口/ 。和后台同一台机器时不要用 80。
 少填任意一个会列出缺的项并退出。
 
 装完打开 http://H5机IP:监听端口/ 。

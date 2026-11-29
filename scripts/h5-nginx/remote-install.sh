@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ============================================================
 #  空 Linux 单独安装 H5（Nginx）。不随后台安装。
-#  必须自己填：后台地址、后台端口、本机 Nginx 监听端口。
+#  必须自己填：后台那台的 IP、后台那台的端口、这台 H5 机器的 Nginx 端口。
 #  另一台机器：
 #    curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/h5-nginx/remote-install.sh \
 #      | sudo bash -s -- --api-host=后台IP --api-port=80 --port=80
@@ -32,10 +32,10 @@ while [[ $# -gt 0 ]]; do
     --port) shift; FO_LISTEN_PORT="${1:-}" ;;
     --gh-token) shift; FO_GH_TOKEN="${1:-}" ;;
     -h|--help)
-      echo "用法: curl ... | sudo bash -s -- --api-host=后台IP --api-port=后台端口 --port=监听端口"
-      echo "  --api-host  后台地址。同一局域网填内网地址。不要带 http:// 和 /api。"
-      echo "  --api-port  后台端口，一般是 80。"
-      echo "  --port      本机 Nginx 监听端口。和后台同一台机器时不要用 80。"
+      echo "用法: curl ... | sudo bash -s -- --api-host=后台IP --api-port=后台端口 --port=H5监听端口"
+      echo "  --api-host  后台那台机器的 IP（跑服务器安装的那台），不是正在装 H5 的这台。同一局域网填后台内网 IP。不要带 http:// 和 /api。"
+      echo "  --api-port  后台那台机器上接口的端口。管理端是 http://后台IP/ 时填 80。"
+      echo "  --port      正在执行这条命令的 H5 机器上，Nginx 对外监听的端口。浏览器打开用这个端口。和后台同一台机器时不要用 80。"
       exit 0
       ;;
     *)
@@ -52,6 +52,7 @@ missing=()
 [[ -z "${FO_LISTEN_PORT}" ]] && missing+=("--port")
 if [[ ${#missing[@]} -gt 0 ]]; then
   echo "H5 安装缺少: ${missing[*]}" >&2
+  echo "--api-host 是后台那台机器的 IP，--api-port 是后台那台的接口端口，--port 是这台 H5 机器上 Nginx 的监听端口。" >&2
   echo "示例: curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/h5-nginx/remote-install.sh | sudo bash -s -- --api-host=后台IP --api-port=80 --port=80" >&2
   echo "同一台机器: --api-host=127.0.0.1 --api-port=80 --port=8080" >&2
   exit 1
