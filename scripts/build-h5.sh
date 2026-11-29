@@ -47,7 +47,7 @@ if ! grep -R --include='*.js' -q 'http://API_BASE/api' dist; then
   echo "H5 包里没有可替换的 API_BASE" >&2
   exit 1
 fi
-if grep -R --include='*.js' -E -o 'https?://[^"'\''[:space:]]+/api' dist | grep -v 'http://API_BASE/api' | grep -q .; then
+if grep -R --include='*.js' -E -o 'https?://[^"'\''[:space:]]+/api' dist | grep -v 'http://API_BASE/api' | grep -v '://exp.host/' | grep -q .; then
   echo "H5 包里仍有写死的后台地址" >&2
   exit 1
 fi

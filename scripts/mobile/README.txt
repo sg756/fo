@@ -24,7 +24,8 @@ App（Expo）打包脚本总说明
        必填缺一即报错退出：-ApiBase -AppName -PackageName
        -Icon 可不填、"" 或空格，此时用仓库默认图标
        -ExpoToken 可不填：未登录会打开浏览器，成功后登录态和 projectId 记在本机
-       换账号加 -sw：退出旧账号、清空旧 projectId，再登录新账号并继续打包
+       -ApiBase 是打进 APK 的接口地址，地址变了就改这个参数。
+       换账号加 -sw：只在这一次退出旧账号、清空旧 projectId，再登录新账号并继续打包。下次不要加 -sw。
          powershell -ExecutionPolicy Bypass -File scripts\mobile\one-click.ps1 `
            -ApiBase http://服务器IP/api -AppName "你的应用名" -PackageName com.example.app `
            -ExpoToken "你的ExpoToken"

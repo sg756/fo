@@ -2,7 +2,7 @@
 # ============================================================
 #  空 Linux 单独安装 H5（Nginx）。不随后台安装。
 #  必须自己填：后台 IP、后台端口、这台 Nginx 的 IP、这台 Nginx 的监听端口。
-#  公共包里只有占位 http://API_BASE/api。解压后改成用户填的 http://这台Nginx的IP:端口/api。
+#  公共包里的请求地址是打包时写死的。解压后改成用户填的 http://这台Nginx的IP:端口/api。
 #  另一台机器：
 #    curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/h5-nginx/remote-install.sh \
 #      | sudo bash -s -- --api-host=后台IP --api-port=80 --site-host=这台Nginx的IP --port=80
@@ -169,21 +169,26 @@ if [[ ! -f "${WEB_ROOT}/index.html" ]]; then
 fi
 
 SITE_API="http://${FO_SITE_HOST}:${FO_LISTEN_PORT}/api"
-echo "==> 把编译文件里的 API_BASE 改成 ${SITE_API}"
-mapfile -d '' api_files < <(grep -R -l -Z --binary-files=without-match 'http://API_BASE/api' "${WEB_ROOT}" || true)
-if [[ ${#api_files[@]} -eq 0 ]]; then
-  echo "编译文件里找不到 API_BASE（http://API_BASE/api）。" >&2
+echo "==> 把编译文件里的请求地址改成 ${SITE_API}"
+mapfile -t old_urls < <(grep -R -h -o -E --binary-files=without-match 'https?://[^"[:space:]]+/api' "${WEB_ROOT}" | grep -v '://exp.host/' | sort -u || true)
+if [[ ${#old_urls[@]} -eq 0 ]]; then
+  echo "编译文件里找不到写死的请求地址（http://某地址/api）。" >&2
   exit 1
 fi
-for f in "${api_files[@]}"; do
-  [[ -n "$f" && -f "$f" ]] || continue
-  sed -i "s|http://API_BASE/api|${SITE_API}|g" "$f"
+for old in "${old_urls[@]}"; do
+  [[ -n "$old" ]] || continue
+  echo "  替换 ${old}"
+  mapfile -d '' api_files < <(grep -R -l -Z -F --binary-files=without-match "$old" "${WEB_ROOT}" || true)
+  for f in "${api_files[@]}"; do
+    [[ -n "$f" && -f "$f" ]] || continue
+    sed -i "s#${old}#${SITE_API}#g" "$f"
+  done
 done
-if grep -R -q --binary-files=without-match 'http://API_BASE/api' "${WEB_ROOT}"; then
-  echo "编译文件里的 API_BASE 没有改完。" >&2
+if grep -R -h -o -E --binary-files=without-match 'https?://[^"[:space:]]+/api' "${WEB_ROOT}" | grep -v '://exp.host/' | grep -v -F "${SITE_API}" | grep -q .; then
+  echo "编译文件里的请求地址没有改完。" >&2
   exit 1
 fi
-if ! grep -R -q --binary-files=without-match "${SITE_API}" "${WEB_ROOT}"; then
+if ! grep -R -q -F --binary-files=without-match "${SITE_API}" "${WEB_ROOT}"; then
   echo "编译文件里没有写成 ${SITE_API}。" >&2
   exit 1
 fi

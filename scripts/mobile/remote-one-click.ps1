@@ -34,7 +34,8 @@ $ProgressPreference = "SilentlyContinue"
 function Show-RemoteUsage {
   Write-Host "空机器一条命令（必填三个，缺一个就退出）：" -ForegroundColor Yellow
   Write-Host "  Set-ExecutionPolicy Bypass -Scope Process -Force; `$d = Join-Path `$env:TEMP 'fo-app.ps1'; irm 'https://raw.githubusercontent.com/sg756/fo/main/scripts/mobile/remote-one-click.ps1' -OutFile `$d; & `$d -ApiBase 'http://服务器IP/api' -AppName '你的应用名' -PackageName 'com.example.app'"
-  Write-Host "私有仓再加 -GhToken '你的PAT'。图标可不填。没登录 Expo 会打开浏览器。"
+  Write-Host "接口地址用 -ApiBase，每次打包可以改成当时的服务器。"
+  Write-Host "换 Expo 账号只在这一次加 -sw，下次不要加。私有仓再加 -GhToken '你的PAT'。"
 }
 
 function Test-RemoteParams {

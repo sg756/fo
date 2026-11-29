@@ -62,7 +62,8 @@
       Set-ExecutionPolicy Bypass -Scope Process -Force; $d = Join-Path $env:TEMP 'fo-app.ps1'; irm 'https://raw.githubusercontent.com/sg756/fo/main/scripts/mobile/remote-one-click.ps1' -OutFile $d; & $d -ApiBase 'http://服务器IP/api' -AppName '你的应用名' -PackageName 'com.example.app'
     私有仓再加 -GhToken '你的PAT'。图标可不填，要换图再加 -Icon D:\你的图标.png
     -ExpoToken 可不填；已有 Token 再加 -ExpoToken "你的ExpoToken"
-    换 Expo 账号在 -ApiBase 前加 -sw。
+    -ApiBase 是打进 APK 的接口地址，地址变了就改这个参数。
+    换 Expo 账号只在这一次、在 -ApiBase 前加 -sw。下次不要加。
     本机已经有仓库时，也可以：
       powershell -ExecutionPolicy Bypass -File scripts\mobile\one-click.ps1 `
         -ApiBase http://服务器IP/api `
