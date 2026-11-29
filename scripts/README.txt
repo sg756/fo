@@ -23,12 +23,11 @@ FlowOrder / users-manager 运维脚本总说明
   更新再跑同一条，密码填同一组。不安装、不覆盖 H5。不改 .env 里的私钥、助记词、JWT、ENC_KEY、管理员密码。
 
 H5（单独安装，不随后台。另一台机器用 80；同一台机器换一个未被占用的端口）：
-  curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/h5-nginx/remote-install.sh | sudo bash -s -- --api-host=后台IP --api-port=80 --port=80
-  --api-host  后台那台机器的 IP（跑服务器安装的那台），不是正在装 H5 的这台。同一局域网填后台内网 IP。
-  --api-port  后台那台机器上接口的端口。管理端是 http://后台IP/ 时填 80。
-  --port      正在执行这条命令的 H5 机器上，Nginx 对外监听的端口。浏览器打开用这个端口。
-  同一台机器：--api-host=127.0.0.1 --api-port=80 --port=8080
-  没装 Nginx 会先安装。下载解压后，把编译文件里的 API_BASE 改成 http://这台Nginx的IP:监听端口/api，再转到后台那台。
+  curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/h5-nginx/remote-install.sh | sudo bash -s -- --api-host=后台IP --api-port=80 --site-host=这台Nginx的IP --port=80
+  --api-host / --api-port  后台那台。同一局域网 --api-host 填后台内网 IP。
+  --site-host / --port     这台 Nginx。用户自己填，写进编译文件的请求地址。
+  同一台机器：--api-host=127.0.0.1 --api-port=80 --site-host=这台Nginx的IP --port=8080
+  没装 Nginx 会先安装。下载解压后，把编译文件里的 http://API_BASE/api 改成 http://这台Nginx的IP:端口/api，再转到后台那台。
 
 GOST 代理（CentOS 9，端口默认 1080）：
   curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/gost/install-gost-centos9.sh | sudo bash -s -- --user='你的账号' --pass='你的密码'

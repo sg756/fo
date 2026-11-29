@@ -81,8 +81,8 @@ jobs:
             装完后管理端 http://服务器IP/ 。H5 不随本包安装。
             后台：
             `curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/install-env/remote-bootstrap.sh | sudo bash -s -- --db-user=users_flow --db-pass='你的密码' --mysql-root-pass='你的root密码'`
-            H5（另一台机器，Nginx）。--api-host / --api-port 是后台那台，--port 是这台 H5 机器的监听端口：
-            `curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/h5-nginx/remote-install.sh | sudo bash -s -- --api-host=后台IP --api-port=80 --port=80`
+            H5（另一台机器，Nginx）。--api-host / --api-port 是后台那台。--site-host / --port 是这台 Nginx，写进编译文件的请求地址：
+            `curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/h5-nginx/remote-install.sh | sudo bash -s -- --api-host=后台IP --api-port=80 --site-host=这台Nginx的IP --port=80`
           files: |
             dist-release.zip
             h5-release.zip

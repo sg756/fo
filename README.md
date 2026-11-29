@@ -28,12 +28,12 @@
    装完：管理端 http://服务器IP/ ，接口 http://服务器IP/api 。H5 不在这条命令里。
 
    H5（另一台机器，先检测并安装 Nginx，再下载已编译的页面包）：
-   curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/h5-nginx/remote-install.sh | sudo bash -s -- --api-host=后台IP --api-port=80 --port=80
-   --api-host 是后台那台机器的 IP（跑服务器安装命令的那台），不是正在装 H5 的这台。同一局域网填后台内网 IP，不要带 http://、端口或 /api。
-   --api-port 是后台那台机器上接口的端口。管理端是 http://后台IP/ 时，这个端口是 80。
-   --port 是正在执行这条命令的 H5 机器上 Nginx 的监听端口。浏览器打开 http://这台H5机IP:这个端口/ 。
-   和后台同一台机器时，80 已被后台占用：--api-host=127.0.0.1 --api-port=80 --port=8080
-   解压后把编译文件里的 http://API_BASE/api 改成 http://这台Nginx的IP:监听端口/api，再由 Nginx 转到后台那台的 --api-host:--api-port。
+   curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/h5-nginx/remote-install.sh | sudo bash -s -- --api-host=后台IP --api-port=80 --site-host=这台Nginx的IP --port=80
+   公共包里的请求地址是占位，打包时不知道谁来装。用户在命令里填自己的地址，脚本解压后写进编译文件。
+   --api-host / --api-port 是后台那台。同一局域网 --api-host 填后台内网 IP，不要带 http:// 和 /api。
+   --site-host / --port 是这台 Nginx。浏览器打开 http://这台Nginx的IP:端口/ ，编译文件里的请求地址改成 http://这台Nginx的IP:端口/api 。
+   和后台同一台机器时，80 已被后台占用：--api-host=127.0.0.1 --api-port=80 --site-host=这台Nginx的IP --port=8080
+   Nginx 再把 /api 转到后台那台的 --api-host:--api-port。
    管理员见服务器 apps/api/.env 的 ADMIN_EMAIL / ADMIN_PASSWORD（模板默认 admin / 1234567，只在首次写入）。
    更新再跑同一条命令，密码填同一组。新发布包会盖上后台和管理端；不安装、不覆盖 H5。.env 里的私钥、助记词、JWT、ENC_KEY、管理员密码保持不变。
 
