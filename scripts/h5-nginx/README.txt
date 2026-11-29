@@ -4,7 +4,9 @@ h5-nginx/ · 单独安装 H5（Nginx）
 不随后台安装。另一台机器或同一台机器都可以，都是单独一条命令。
 没有 Nginx 时会先安装。页面用 GitHub 上已编译的 h5-release.zip，用户不用自己编译。
 
-包里的接口是 /api。浏览器请求「打开页面的这台 Nginx」，Nginx 再转到命令里填的后台。
+公共包里没有用户的 IP，里面的接口地址是打包时的，不能拿来登录。
+安装脚本解压后，把登录接口改成浏览器正在打开的这台 Nginx（IP 和端口）+ /api。
+Nginx 再把 /api 转到命令里填的后台。
 
 另一台机器（监听 80，反代到后台）：
   curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/h5-nginx/remote-install.sh \

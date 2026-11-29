@@ -159,6 +159,31 @@ if [[ ! -f "${WEB_ROOT}/index.html" ]]; then
   echo "H5 包里没有 index.html" >&2
   exit 1
 fi
+
+echo "==> 把登录接口改成这台 Nginx 的地址"
+index_html="${WEB_ROOT}/index.html"
+index_tmp="$(mktemp)"
+if ! awk '
+  BEGIN { done = 0 }
+  /window\.__FO_API_BASE__/ { next }
+  /<head[^>]*>/ && !done {
+    print
+    print "<script>window.__FO_API_BASE__=location.origin+\"/api\";</script>"
+    done = 1
+    next
+  }
+  { print }
+  END { if (!done) exit 1 }
+' "${index_html}" > "${index_tmp}"; then
+  rm -f "${index_tmp}"
+  echo "index.html 里没有 <head>，无法写入这台 Nginx 的接口地址" >&2
+  exit 1
+fi
+mv "${index_tmp}" "${index_html}"
+if ! grep -q 'window.__FO_API_BASE__=location.origin+"/api"' "${index_html}"; then
+  echo "写入接口地址失败" >&2
+  exit 1
+fi
 if command -v restorecon >/dev/null 2>&1; then
   restorecon -RF "${WEB_ROOT}" >/dev/null 2>&1 || true
 fi
@@ -167,7 +192,8 @@ systemctl reload nginx || systemctl restart nginx
 
 echo
 echo "【H5】安装完成。"
-echo "  页面: http://本机IP:${FO_LISTEN_PORT}/"
-echo "  接口: 浏览器请求本机 /api ，Nginx 转到 http://${FO_API_HOST}:${FO_API_PORT}/api/"
+echo "  页面: http://这台Nginx的IP:${FO_LISTEN_PORT}/"
+echo "  登录接口: 浏览器打开的这台 Nginx（IP 和端口）+ /api"
+echo "  反代到后台: http://${FO_API_HOST}:${FO_API_PORT}/api/"
 echo "  静态目录: ${WEB_ROOT}"
 echo "  更新页面或改地址时，再执行同一条命令。"

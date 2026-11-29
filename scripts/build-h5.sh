@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 导出 H5 到 apps/mobile/dist。
-# 页面挂在 Nginx 站点根目录，接口写相对路径 /api。
-# 浏览器会请求「打开页面的这台 Nginx」的 /api，由 Nginx 反代到后台。
+# 公共包不写用户的 IP。页面优先读 window.__FO_API_BASE__，
+# 安装脚本把它写成「浏览器正在打开的这台 Nginx」+ /api。
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MOBILE="${ROOT}/apps/mobile"
@@ -43,8 +43,12 @@ EOF
 npm ci
 npx expo export --platform web --output-dir dist
 test -f dist/index.html
-if grep -R -E -q "https?://[^\"']+/api" dist; then
-  echo "H5 包里仍有写死的后台地址，应只使用 /api" >&2
+if ! grep -R --include='*.js' -q '__FO_API_BASE__' dist; then
+  echo "H5 包没有读取安装时写入的接口地址" >&2
+  exit 1
+fi
+if grep -R --include='*.js' -E -q "https?://[^\"']+/api" dist; then
+  echo "H5 包里仍有写死的后台地址" >&2
   exit 1
 fi
 echo "H5 已导出: ${MOBILE}/dist"
