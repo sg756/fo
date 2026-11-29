@@ -1,40 +1,37 @@
-h5-nginx/ · 另一台小机托管 Expo H5（可选）
+h5-nginx/ · 单独安装 H5（Nginx）
 ============================================================
 
-服务器一键安装不含 H5。H5 单独放一台机器时，改同目录 h5-nginx.conf（不读 floworder.conf）。
+不随后台安装。另一台机器或同一台机器都可以，都是单独一条命令。
+没有 Nginx 时会先安装。页面用 GitHub 上已编译的 h5-release.zip，用户不用自己编译。
 
-默认：
-  监听 80
-  静态 /var/www/floworder-h5
-  /api/ → 后台服务器IP:80/api/
+包里的接口是 /api。浏览器请求「打开页面的这台 Nginx」，Nginx 再转到命令里填的后台。
 
+另一台机器（监听 80，反代到后台）：
+  curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/h5-nginx/remote-install.sh \
+    | sudo bash -s -- --api-host=后台IP --api-port=80 --port=80
 
---------------------------------------------------------------------------------
-安装 / 更新配置
---------------------------------------------------------------------------------
+和后台同一台机器（后台已占用 80，Nginx 换端口，反代填本机）：
+  curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/h5-nginx/remote-install.sh \
+    | sudo bash -s -- --api-host=127.0.0.1 --api-port=80 --port=8080
 
+--api-host  后台 IP 或域名。同一局域网填内网地址。不要带 http://、端口或 /api。
+--api-port  后台端口。
+--port      本机 Nginx 监听端口。
+少填任意一个会列出缺的项并退出。
+
+装完打开 http://H5机IP:监听端口/ 。
+更新页面或改后台地址时，再执行同一条命令。
+
+手工只写 Nginx、不下载页面包时：
+  改同目录 h5-nginx.conf 的 API_HOST / API_PORT / LISTEN_PORT
   sudo bash scripts/h5-nginx/install.sh
 
-  会生成两份配置：
-    /etc/nginx/conf.d/00-floworder-h5-http.conf
-      upstream 保活、gzip、open_file_cache、访问日志格式
-    sites-available 或 conf.d 下的 floworder-h5.conf
-      server：安全头、超时、API 反代缓冲、静态长缓存、SPA 回退、/healthz
-
 
 --------------------------------------------------------------------------------
-上传 H5
+文件
 --------------------------------------------------------------------------------
 
-  rsync -av apps/mobile/dist/ root@H5机:/var/www/floworder-h5/
-
-  WEB_API_BASE 示例：http://服务器IP/api
-
-
---------------------------------------------------------------------------------
-常用
---------------------------------------------------------------------------------
-
-  systemctl status|restart|reload nginx
-  curl -I http://127.0.0.1/healthz
-  tail -f /var/log/nginx/floworder-h5.access.log
+  remote-install.sh  空机器 curl 一键
+  install.sh         检测并安装 Nginx，写入反代
+  h5-nginx.conf      手工安装时改这个
+  README.txt         本说明

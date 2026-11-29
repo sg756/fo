@@ -26,6 +26,12 @@
    库名可加 --db-name=users_manager（默认即此）。私有仓先 export GH_TOKEN=你的PAT。
    --db-pass 是业务库 users_flow 的密码。--mysql-root-pass 是 MariaDB 的 root 密码，必须自己填，脚本不自动生成。
    装完：管理端 http://服务器IP/ ，接口 http://服务器IP/api 。H5 不在这条命令里。
+
+   H5（另一台机器，先检测并安装 Nginx，再下载已编译的页面包）：
+   curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/h5-nginx/remote-install.sh | sudo bash -s -- --api-host=后台IP --api-port=80 --port=80
+   --api-host 是后台地址，同一局域网填内网地址，不要带 http:// 和 /api。--api-port 是后台端口。--port 是这台机器的 Nginx 监听端口。
+   和后台同一台机器时，80 已被占用：--api-host=127.0.0.1 --api-port=80 --port=8080
+   页面是 http://H5机IP:监听端口/ 。包里的接口是 /api，由 Nginx 转到后台。
    管理员见服务器 apps/api/.env 的 ADMIN_EMAIL / ADMIN_PASSWORD（模板默认 admin / 1234567，只在首次写入）。
    更新再跑同一条命令，密码填同一组。新发布包会盖上后台和管理端；不安装、不覆盖 H5。.env 里的私钥、助记词、JWT、ENC_KEY、管理员密码保持不变。
 

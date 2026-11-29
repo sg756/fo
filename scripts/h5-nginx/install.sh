@@ -19,11 +19,11 @@ fi
 # shellcheck disable=SC1090
 source "${CONF_FILE}"
 
-LISTEN_PORT="${LISTEN_PORT:-80}"
-WEB_ROOT="${WEB_ROOT:-/var/www/floworder-h5}"
+LISTEN_PORT="${FO_LISTEN_PORT:-${LISTEN_PORT:-80}}"
+WEB_ROOT="${FO_WEB_ROOT:-${WEB_ROOT:-/var/www/floworder-h5}}"
 SITE_NAME="${SITE_NAME:-floworder-h5}"
-API_HOST="${API_HOST:-}"
-API_PORT="${API_PORT:-80}"
+API_HOST="${FO_API_HOST:-${API_HOST:-}}"
+API_PORT="${FO_API_PORT:-${API_PORT:-80}}"
 SERVER_NAME="${SERVER_NAME:-_}"
 CLIENT_MAX_BODY_M="${CLIENT_MAX_BODY_M:-20}"
 PROXY_CONNECT_TIMEOUT="${PROXY_CONNECT_TIMEOUT:-5}"
@@ -34,7 +34,15 @@ ACCESS_LOG="${ACCESS_LOG:-on}"
 [[ -z "${SERVER_NAME}" ]] && SERVER_NAME="_"
 
 if [[ -z "${API_HOST}" ]]; then
-  echo "h5-nginx.conf 里 API_HOST 不能为空" >&2
+  echo "缺少后台地址。一键安装请带 --api-host；手工安装请在 h5-nginx.conf 填写 API_HOST。" >&2
+  exit 1
+fi
+if [[ "${API_HOST}" == */* || "${API_HOST}" == *:* ]]; then
+  echo "后台地址只填 IP 或域名，不要带 http://、端口或 /api。当前=${API_HOST}" >&2
+  exit 1
+fi
+if [[ ( "${API_HOST}" == "127.0.0.1" || "${API_HOST}" == "localhost" ) && "${API_PORT}" == "${LISTEN_PORT}" ]]; then
+  echo "监听端口与后台端口相同，且反代指向本机。同一台机器请把 Nginx 端口换成未被后台占用的端口。" >&2
   exit 1
 fi
 for n in LISTEN_PORT API_PORT CLIENT_MAX_BODY_M PROXY_CONNECT_TIMEOUT PROXY_SEND_TIMEOUT PROXY_READ_TIMEOUT KEEPALIVE_UPSTREAM; do
@@ -140,6 +148,11 @@ gzip_types
     image/svg+xml;
 EOF
 
+  local listen_ipv6=""
+  if [[ -f /proc/net/if_inet6 ]]; then
+    listen_ipv6="    listen [::]:${LISTEN_PORT} default_server;"
+  fi
+
   echo "==> 写入 ${conf_path}"
   cat > "${conf_path}" <<EOF
 # 由 scripts/h5-nginx/install.sh 生成（server）
@@ -147,7 +160,7 @@ EOF
 
 server {
     listen ${LISTEN_PORT} default_server;
-    listen [::]:${LISTEN_PORT} default_server;
+${listen_ipv6}
     server_name ${SERVER_NAME};
 
     root ${WEB_ROOT};
@@ -289,9 +302,8 @@ PUBLIC_HINT="$(hostname -I 2>/dev/null | awk '{print $1}')"
 echo
 echo "==> nginx 已安装并启动（本脚本已执行完，无需再跑一遍）"
 echo "  WEB_ROOT（H5 静态目录）: ${WEB_ROOT}"
-echo "  WEB_API_BASE（导出 H5 用）: http://${PUBLIC_HINT}:${LISTEN_PORT}/api"
-echo "    （若 LISTEN_PORT=80，也可写成 http://${PUBLIC_HINT}/api）"
-echo "  反代上游 API:             http://${API_HOST}:${API_PORT}/api/"
+echo "  浏览器里的接口:           当前网站 /api （不用改 H5 包）"
+echo "  反代到后台:               http://${API_HOST}:${API_PORT}/api/"
 echo "  本机网页:                 http://${PUBLIC_HINT}:${LISTEN_PORT}/"
 echo "  健康检查:                 curl -sS http://127.0.0.1:${LISTEN_PORT}/healthz"
 echo "  日志:                     /var/log/nginx/${SITE_NAME}.access.log"

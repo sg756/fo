@@ -21,6 +21,7 @@ jobs:
           cache-dependency-path: |
             apps/admin/package-lock.json
             apps/api/package-lock.json
+            apps/mobile/package-lock.json
 
       - name: Build admin
         working-directory: apps/admin
@@ -34,6 +35,18 @@ jobs:
           npm ci
           npx prisma generate
           npm run build
+
+      - name: Build H5
+        run: bash scripts/build-h5.sh
+
+      - name: Pack H5
+        run: |
+          set -euo pipefail
+          test -f apps/mobile/dist/index.html
+          rm -f h5-release.zip
+          root="$(pwd)"
+          ( cd apps/mobile/dist && zip -qr "${root}/h5-release.zip" . )
+          test -f h5-release.zip
 
       - name: Assemble dist-release
         run: |
@@ -66,9 +79,13 @@ jobs:
           body: |
             Linux 一键安装用的发布包（不含 node_modules、不含 .env、不含 H5）。
             装完后管理端 http://服务器IP/ 。H5 不随本包安装。
-            空机器（必须带数据库账号密码）：
+            后台：
             `curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/install-env/remote-bootstrap.sh | sudo bash -s -- --db-user=users_flow --db-pass='你的密码' --mysql-root-pass='你的root密码'`
-          files: dist-release.zip
+            H5（另一台机器，Nginx）：
+            `curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/h5-nginx/remote-install.sh | sudo bash -s -- --api-host=后台IP --api-port=80 --port=80`
+          files: |
+            dist-release.zip
+            h5-release.zip
           make_latest: true
           overwrite: true
         env:
