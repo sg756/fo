@@ -8,7 +8,7 @@
 #  和后台同一台机器时，80 已被后台占用，Nginx 换端口，反代填本机：
 #    curl ... | sudo bash -s -- --api-host=127.0.0.1 --api-port=80 --port=8080
 #  同一局域网时 --api-host 填后台内网地址。
-#  H5 包里的接口是 /api，浏览器访问本机 Nginx，再由 Nginx 转到后台。
+#  解压后把编译文件里的 http://API_BASE/api 改成 http://这台机器IP:监听端口/api。
 # ============================================================
 set -euo pipefail
 
@@ -160,28 +160,28 @@ if [[ ! -f "${WEB_ROOT}/index.html" ]]; then
   exit 1
 fi
 
-echo "==> 把登录接口改成这台 Nginx 的地址"
-index_html="${WEB_ROOT}/index.html"
-index_tmp="$(mktemp)"
-if ! awk '
-  BEGIN { done = 0 }
-  /window\.__FO_API_BASE__/ { next }
-  /<head[^>]*>/ && !done {
-    print
-    print "<script>window.__FO_API_BASE__=location.origin+\"/api\";</script>"
-    done = 1
-    next
-  }
-  { print }
-  END { if (!done) exit 1 }
-' "${index_html}" > "${index_tmp}"; then
-  rm -f "${index_tmp}"
-  echo "index.html 里没有 <head>，无法写入这台 Nginx 的接口地址" >&2
+SITE_IP="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") { print $(i+1); exit }}')"
+if [[ -z "${SITE_IP}" ]]; then
+  echo "读不到这台 Nginx 机器的 IPv4 地址，无法改 API_BASE。" >&2
   exit 1
 fi
-mv "${index_tmp}" "${index_html}"
-if ! grep -q 'window.__FO_API_BASE__=location.origin+"/api"' "${index_html}"; then
-  echo "写入接口地址失败" >&2
+SITE_API="http://${SITE_IP}:${FO_LISTEN_PORT}/api"
+echo "==> 把编译文件里的 API_BASE 改成 ${SITE_API}"
+mapfile -d '' api_files < <(grep -R -l -Z --binary-files=without-match 'http://API_BASE/api' "${WEB_ROOT}" || true)
+if [[ ${#api_files[@]} -eq 0 ]]; then
+  echo "编译文件里找不到 API_BASE（http://API_BASE/api）。" >&2
+  exit 1
+fi
+for f in "${api_files[@]}"; do
+  [[ -n "$f" && -f "$f" ]] || continue
+  sed -i "s|http://API_BASE/api|${SITE_API}|g" "$f"
+done
+if grep -R -q --binary-files=without-match 'http://API_BASE/api' "${WEB_ROOT}"; then
+  echo "编译文件里的 API_BASE 没有改完。" >&2
+  exit 1
+fi
+if ! grep -R -q --binary-files=without-match "${SITE_API}" "${WEB_ROOT}"; then
+  echo "编译文件里没有写成 ${SITE_API}。" >&2
   exit 1
 fi
 if command -v restorecon >/dev/null 2>&1; then
@@ -192,8 +192,8 @@ systemctl reload nginx || systemctl restart nginx
 
 echo
 echo "【H5】安装完成。"
-echo "  页面: http://这台Nginx的IP:${FO_LISTEN_PORT}/"
-echo "  登录接口: 浏览器打开的这台 Nginx（IP 和端口）+ /api"
+echo "  页面: http://${SITE_IP}:${FO_LISTEN_PORT}/"
+echo "  API_BASE: ${SITE_API}"
 echo "  反代到后台: http://${FO_API_HOST}:${FO_API_PORT}/api/"
 echo "  静态目录: ${WEB_ROOT}"
 echo "  更新页面或改地址时，再执行同一条命令。"

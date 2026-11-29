@@ -33,7 +33,7 @@
    --api-port 是后台那台机器上接口的端口。管理端是 http://后台IP/ 时，这个端口是 80。
    --port 是正在执行这条命令的 H5 机器上 Nginx 的监听端口。浏览器打开 http://这台H5机IP:这个端口/ 。
    和后台同一台机器时，80 已被后台占用：--api-host=127.0.0.1 --api-port=80 --port=8080
-   公共包里没有用户的 IP。安装时会把登录接口写成浏览器正在打开的这台 Nginx（IP 和端口）+ /api，再由 Nginx 转到后台那台的 --api-host:--api-port。
+   解压后把编译文件里的 http://API_BASE/api 改成 http://这台Nginx的IP:监听端口/api，再由 Nginx 转到后台那台的 --api-host:--api-port。
    管理员见服务器 apps/api/.env 的 ADMIN_EMAIL / ADMIN_PASSWORD（模板默认 admin / 1234567，只在首次写入）。
    更新再跑同一条命令，密码填同一组。新发布包会盖上后台和管理端；不安装、不覆盖 H5。.env 里的私钥、助记词、JWT、ENC_KEY、管理员密码保持不变。
 

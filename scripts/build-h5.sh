@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 导出 H5 到 apps/mobile/dist。
-# 公共包不写用户的 IP。页面优先读 window.__FO_API_BASE__，
-# 安装脚本把它写成「浏览器正在打开的这台 Nginx」+ /api。
+# 包里接口地址固定写成 http://API_BASE/api。
+# 安装时在编译后的文件里把这段换成这台 Nginx 的 http://IP:端口/api。
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MOBILE="${ROOT}/apps/mobile"
@@ -34,20 +34,20 @@ EOF
 
 cat > "${endpoint}" <<'EOF'
 /**
- * H5 发布包接口用相对路径。浏览器请求当前 Nginx 的 /api。
+ * H5 发布包占位。安装脚本在编译文件里把 http://API_BASE/api 换成这台 Nginx 的地址。
  */
-export const PACKAGED_API_BASE = '/api';
-export const PACKAGED_WEB_API_BASE = '/api';
+export const PACKAGED_API_BASE = 'http://API_BASE/api';
+export const PACKAGED_WEB_API_BASE = 'http://API_BASE/api';
 EOF
 
 npm ci
 npx expo export --platform web --output-dir dist
 test -f dist/index.html
-if ! grep -R --include='*.js' -q '__FO_API_BASE__' dist; then
-  echo "H5 包没有读取安装时写入的接口地址" >&2
+if ! grep -R --include='*.js' -q 'http://API_BASE/api' dist; then
+  echo "H5 包里没有可替换的 API_BASE" >&2
   exit 1
 fi
-if grep -R --include='*.js' -E -q "https?://[^\"']+/api" dist; then
+if grep -R --include='*.js' -E -o 'https?://[^"'\''[:space:]]+/api' dist | grep -v 'http://API_BASE/api' | grep -q .; then
   echo "H5 包里仍有写死的后台地址" >&2
   exit 1
 fi

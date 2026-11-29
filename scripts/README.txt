@@ -28,7 +28,7 @@ H5（单独安装，不随后台。另一台机器用 80；同一台机器换一
   --api-port  后台那台机器上接口的端口。管理端是 http://后台IP/ 时填 80。
   --port      正在执行这条命令的 H5 机器上，Nginx 对外监听的端口。浏览器打开用这个端口。
   同一台机器：--api-host=127.0.0.1 --api-port=80 --port=8080
-  没装 Nginx 会先安装。页面包从 GitHub 下载。安装时把登录接口改成这台 Nginx 的地址，再转到后台那台。
+  没装 Nginx 会先安装。下载解压后，把编译文件里的 API_BASE 改成 http://这台Nginx的IP:监听端口/api，再转到后台那台。
 
 GOST 代理（CentOS 9，端口默认 1080）：
   curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/gost/install-gost-centos9.sh | sudo bash -s -- --user='你的账号' --pass='你的密码'
