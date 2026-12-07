@@ -15,7 +15,9 @@ export function TradeConfigPage() {
   const [followHalted, setFollowHalted] = useState(true);
   const [userCustomEnabled, setUserCustomEnabled] = useState(false);
   const [globalApplied, setGlobalApplied] = useState(false);
+  const [ladderApplied, setLadderApplied] = useState(false);
   const [globalTemplateName, setGlobalTemplateName] = useState('');
+  const [ladderTemplateName, setLadderTemplateName] = useState('');
   const [customBusy, setCustomBusy] = useState(false);
   const [err, setErr] = useState('');
   const pageActive = useKeepAliveActive();
@@ -35,7 +37,9 @@ export function TradeConfigPage() {
       setFollowHalted(!!c.followHalted);
       setUserCustomEnabled(!!c.userCustomEnabled);
       setGlobalApplied(!!c.globalApplied);
+      setLadderApplied(!!c.ladderApplied);
       setGlobalTemplateName(c.globalTemplate?.name || '');
+      setLadderTemplateName(c.ladderTemplate?.name || '');
     } catch (e: any) {
       setErr(e.message);
     }
@@ -92,21 +96,23 @@ export function TradeConfigPage() {
       {err ? <p className="err">{err}</p> : null}
 
       <div className="card tpl-custom-bar">
-        <label style={{ cursor: globalApplied ? 'not-allowed' : 'pointer' }}>
+        <label style={{ cursor: globalApplied || ladderApplied ? 'not-allowed' : 'pointer' }}>
           <input
             type="checkbox"
-            checked={globalApplied ? false : userCustomEnabled}
-            disabled={globalApplied || customBusy}
+            checked={globalApplied || ladderApplied ? false : userCustomEnabled}
+            disabled={globalApplied || ladderApplied || customBusy}
             onChange={(e) => setUserCustomEnabled(e.target.checked)}
           />
           用户自选模板
         </label>
         <span className="hint">
-          {globalApplied
-            ? `全局模板${globalTemplateName ? `「${globalTemplateName}」` : ''}已应用，自选已关闭。重新打开请先取消应用。`
-            : '勾选后用户使用自己的合约模板。全局模板应用后会自动取消。'}
+          {ladderApplied
+            ? `账户比例模板${ladderTemplateName ? `「${ladderTemplateName}」` : ''}已应用，自选和开仓倍数模板都已关闭。`
+            : globalApplied
+              ? `全局模板${globalTemplateName ? `「${globalTemplateName}」` : ''}已应用，自选已关闭。重新打开请先取消应用。`
+              : '勾选后用户使用自己的开仓倍数模板。应用全局模板或账户比例模板后会自动取消。'}
         </span>
-        <button onClick={saveUserCustom} disabled={globalApplied || customBusy}>
+        <button onClick={saveUserCustom} disabled={globalApplied || ladderApplied || customBusy}>
           {customBusy ? '保存中…' : '保存'}
         </button>
       </div>
@@ -243,8 +249,7 @@ export function TradeConfigPage() {
 
         <p className="hint">
           信号超时按毫秒判断（如 60000 = 60 秒）。自动跟单：账号列表内信号 × 用户模板绑定该信号账户 ×
-          已开跟单；开仓另检点卡与模板单笔最小金额，不足记失败流水。挂单超过「挂单过期」秒数由系统自动撤。0 =
-          不限制开仓点卡。
+          已开跟单；开仓另检点卡与模板单笔最小金额，不足记失败流水。挂单超过「挂单过期」秒数由系统自动撤。点卡小于等于 0 不能开仓，平仓不拦。这里填 0 只表示不另设更高门槛。
         </p>
         {cfg ? (
           <p className="hint">

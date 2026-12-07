@@ -30,7 +30,8 @@ export const NAV_GROUPS: NavGroup[] = [
     children: [
       { to: '/pointcard', label: '点卡管理', menu: 'pointcard' },
       { to: '/recharges', label: '链上充值', menu: 'recharges' },
-      { to: '/commission', label: '佣金分润', menu: 'commission' },
+      { to: '/recharge-fees', label: '充值手续费', menu: 'recharge_fees' },
+      { to: '/commission', label: '开仓利润配置', menu: 'commission' },
       { to: '/commission-records', label: '佣金记录', menu: 'commission_records' },
       { to: '/reconcile', label: '日对账', menu: 'reconcile' },
       { to: '/withdraws', label: '提现管理', menu: 'withdraws' },

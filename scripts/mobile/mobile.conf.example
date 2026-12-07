@@ -7,10 +7,9 @@
 
 # -----------------------------------------------------------------------------
 # API_BASE
-# 作用：手机 App（APK）访问后端的完整根地址，须含 /api。
-# 打包 Android / 热更新 / 导出 H5 前由脚本写入 apps/mobile/src/api/api.endpoint.ts。
-# 例：本机 http://127.0.0.1:3000/api ；真机局域网 http://192.168.x.x:3000/api
-#     线上 http://公网IP/api
+# 作用：手机 App（APK）访问接口的完整根地址，须含 /api。
+# 与 H5 相同，填 http://这台Nginx的IP:端口/api。手机不直连后台。
+# 打包 Android / 热更新前由脚本写入 apps/mobile/src/api/api.endpoint.ts。
 # -----------------------------------------------------------------------------
 API_BASE_BACKUP=http://127.0.0.1:3000/api
 API_BASE=http://127.0.0.1:3000/api

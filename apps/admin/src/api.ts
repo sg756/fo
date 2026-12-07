@@ -384,6 +384,9 @@ export const AdminApi = {
     unitAmount: number;
     maxPrincipal: number;
     minInvestAmount?: number;
+    firstOrderPct?: number;
+    addRules?: { multiplier: number }[];
+    ruleKind?: 'RATIO' | 'LADDER';
     active?: boolean;
     isGlobal?: boolean;
     remark?: string;
@@ -394,6 +397,10 @@ export const AdminApi = {
     api(`/admin/trade/follow-templates/${id}/apply`, { method: 'POST' }),
   cancelGlobalTemplate: (id: string) =>
     api(`/admin/trade/follow-templates/${id}/cancel-apply`, { method: 'POST' }),
+  applyLadderTemplate: (id: string) =>
+    api(`/admin/trade/follow-templates/${id}/apply-ladder`, { method: 'POST' }),
+  cancelLadderTemplate: (id: string) =>
+    api(`/admin/trade/follow-templates/${id}/cancel-ladder`, { method: 'POST' }),
   setUserCustomTemplate: (enabled: boolean) =>
     api('/admin/trade/follower/user-custom-template', { method: 'POST', body: { enabled } }),
   followLogs: (params?: {
@@ -437,7 +444,7 @@ export const AdminApi = {
       ok: boolean;
       range: string;
       cutoff: string | null;
-      deleted: { logs: number; profits: number; commissions: number };
+      deleted: { logs: number; profits: number; commissions: number; fees: number };
     }>('/admin/trade/stats-reset', { method: 'POST', body: { range } }),
   resetFundFlow: (range: '1m' | '3m' | 'all') =>
     api<{ ok: boolean; range: string; cutoff: string | null; deleted: number }>(
@@ -821,11 +828,17 @@ export const AdminApi = {
   settleWithdraw: (id: string, txHash: string, remark?: string) =>
     api(`/admin/withdraws/${id}/settle`, { method: 'POST', body: { txHash, remark } }),
   payoutWithdraw: (id: string) => api(`/admin/withdraws/${id}/payout`, { method: 'POST', body: {} }),
-  withdrawConfig: () => api<{ minWithdrawAmount: number }>('/admin/withdraws/config'),
+  withdrawConfig: () =>
+    api<{ minWithdrawAmount: number; feeRate: number }>('/admin/withdraws/config'),
   setWithdrawMinAmount: (amount: number) =>
     api<{ minWithdrawAmount: number }>('/admin/withdraws/config/min-amount', {
       method: 'POST',
       body: { amount },
+    }),
+  setWithdrawFeeRate: (feeRate: number) =>
+    api<{ feeRate: number }>('/admin/withdraws/config/fee-rate', {
+      method: 'POST',
+      body: { feeRate },
     }),
 
   collectionConfigs: () => api('/admin/wallet/collection-config'),
@@ -1050,6 +1063,26 @@ export const AdminApi = {
     chain?: string;
   }) => api('/admin/pointcard/recharges/manual', { method: 'POST', body }),
 
+  depositFeeSetting: () => api<{ feeRate: string; updatedAt: string }>('/admin/deposit-fees/setting'),
+  saveDepositFeeSetting: (feeRate: number) =>
+    api<{ feeRate: string; updatedAt: string }>('/admin/deposit-fees/setting', {
+      method: 'POST',
+      body: { feeRate },
+    }),
+  depositFees: (params?: { nickname?: string; from?: string; to?: string; skip?: number; take?: number }) => {
+    const p = new URLSearchParams();
+    if (params?.nickname) p.set('nickname', params.nickname);
+    if (params?.from) p.set('from', params.from);
+    if (params?.to) p.set('to', params.to);
+    if (params?.skip != null) p.set('skip', String(params.skip));
+    p.set('take', String(params?.take ?? 20));
+    return api<{
+      items: any[];
+      total: number;
+      summary: { gross: string; fee: string; credited: string };
+    }>(`/admin/deposit-fees?${p}`);
+  },
+
   depositScan: (chain?: string) => {
     const qs = chain ? `?chain=${chain}` : '';
     return api(`/admin/deposit/scan${qs}`, { method: 'POST', body: {} });
@@ -1130,7 +1163,21 @@ export const AdminApi = {
         source: string;
         settled: boolean;
         createdAt: string;
-      };
+      } | null;
+      rechargeFee?: {
+        id: string;
+        rechargeOrderId: string;
+        chain: string;
+        tokenSymbol: string;
+        grossAmount: string;
+        feeRate: string;
+        feeAmount: string;
+        creditedAmount: string;
+        createdAt: string;
+        txHash: string | null;
+        orderStatus: string | null;
+        address: string | null;
+      } | null;
       closeLog: {
         id: string;
         status: string;
@@ -1185,7 +1232,6 @@ export const AdminApi = {
       total: { count: number; amount: number };
     }>(`/admin/commission/daily-summary?${p}`);
   },
-  settleCommission: () => api('/admin/commission/settle', { method: 'POST', body: {} }),
   /** 单日对账: 利润 ↔ SHARE_DEDUCT ↔ 佣金 */
   reconcileDay: (date?: string, user?: string) => {
     const p = new URLSearchParams();

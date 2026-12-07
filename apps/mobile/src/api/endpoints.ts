@@ -206,6 +206,11 @@ export const AccountApi = {
   },
   recharges: (skip = 0, take = 50) =>
     api<RechargeOrder[]>(`/account/recharges?skip=${skip}&take=${take}`),
+  transferCommission: () =>
+    api<{ ok: boolean; amount: string; balance: string; commissionBalance: string }>(
+      '/account/commission-transfer',
+      { method: 'POST' },
+    ),
   createWithdraw: (body: { amount: number }) =>
     api<WithdrawItem>('/account/withdraw', { method: 'POST', body }),
   withdraws: () => api<WithdrawItem[]>('/account/withdraws'),
@@ -217,6 +222,8 @@ export const AccountApi = {
       updatedAt: string | null;
       configured: boolean;
       minWithdrawAmount?: number;
+      /** 提现手续费比例，0.05 = 5% */
+      feeRate?: number;
     }>('/account/withdraw-address'),
   setWithdrawAddress: (body: { address: string; chain?: string; label?: string }) =>
     api('/account/withdraw-address', { method: 'POST', body }),

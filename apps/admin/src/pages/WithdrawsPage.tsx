@@ -39,8 +39,6 @@ export function WithdrawsPage() {
   const [items, setItems] = useState<any[]>([]);
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(false);
-  const [minAmount, setMinAmount] = useState('0');
-  const [cfgBusy, setCfgBusy] = useState(false);
   const pager = usePager(20);
   const userOpts = useUserOptions(userText, userId);
 
@@ -88,32 +86,6 @@ export function WithdrawsPage() {
     pager.goFirst();
     load({ page: 1 });
   }, [status]);
-
-  useEffect(() => {
-    AdminApi.withdrawConfig()
-      .then((c) => setMinAmount(String(c.minWithdrawAmount ?? 0)))
-      .catch(() => {});
-  }, []);
-
-  async function saveMin() {
-    const n = Number(minAmount);
-    if (!Number.isFinite(n) || n < 0) {
-      setErr('最低提现金额须为 ≥0 的数字；0 表示不限制');
-      return;
-    }
-    setCfgBusy(true);
-    setErr('');
-    try {
-      const r = await AdminApi.setWithdrawMinAmount(n);
-      setMinAmount(String(r.minWithdrawAmount));
-      toast('保存成功', 'ok');
-    } catch (e: any) {
-      setErr(e.message);
-      toast(e.message || '保存失败', 'err');
-    } finally {
-      setCfgBusy(false);
-    }
-  }
 
   function search() {
     pager.goFirst();
@@ -172,30 +144,6 @@ export function WithdrawsPage() {
     <div className="page-list">
       {err ? <p className="err">{err}</p> : null}
 
-      <div className="card" style={{ padding: '8px 12px', marginBottom: 10 }}>
-        <div className="row" style={{ marginBottom: 0, flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-          <strong style={{ fontSize: 13 }}>提现配置</strong>
-          <span className="hint" style={{ margin: 0, fontSize: 12 }}>
-            最低提现(USDT)
-          </span>
-          <input
-            value={minAmount}
-            onChange={(e) => setMinAmount(e.target.value)}
-            placeholder="0=不限制"
-            title="填 0 时金额 >0 即可申请；大于 0 后 App 会展示并校验"
-            style={{ width: 100, padding: '4px 8px', fontSize: 12 }}
-          />
-          <button
-            type="button"
-            style={{ padding: '4px 10px', fontSize: 12 }}
-            disabled={cfgBusy}
-            onClick={() => void saveMin()}
-          >
-            {cfgBusy ? '保存中…' : '保存'}
-          </button>
-        </div>
-      </div>
-
       <div className="card">
         <div className="row" style={{ flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
           <select value={status} onChange={(e) => setStatus(e.target.value)}>
@@ -243,7 +191,8 @@ export function WithdrawsPage() {
           <thead>
             <tr>
               <th>用户</th>
-              <th>金额</th>
+              <th>实际到账</th>
+              <th>手续费</th>
               <th>链</th>
               <th>收款地址</th>
               <th>状态</th>
@@ -255,7 +204,7 @@ export function WithdrawsPage() {
           <tbody>
             {items.length === 0 && !loading ? (
               <tr>
-                <td colSpan={8} style={{ textAlign: 'center', padding: '48px 16px', color: 'var(--muted, #9aa4b2)' }}>
+                <td colSpan={9} style={{ textAlign: 'center', padding: '48px 16px', color: 'var(--muted, #9aa4b2)' }}>
                   暂无提现记录
                 </td>
               </tr>
@@ -264,6 +213,7 @@ export function WithdrawsPage() {
                 <tr key={w.id}>
                   <td style={{ userSelect: 'text' }}>{userLabel(w.user)}</td>
                   <td>{String(w.amount)}</td>
+                  <td>{String(w.fee ?? 0)}</td>
                   <td>{w.chain}</td>
                   <td style={{ fontFamily: 'monospace', fontSize: 12, maxWidth: 240 }}>
                     <CopyMonoCell value={w.toAddress} label="收款地址" full />

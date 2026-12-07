@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminApi } from '../api';
 import { confirmDialog } from '../components/ConfirmDialog';
+import { toast } from '../components/Toast';
 import { CopyMonoCell } from '../components/CopyMonoCell';
 import { ListLoading } from '../components/ListLoading';
 import { ModalCloseButton } from '../components/ModalCloseButton';
@@ -8,6 +9,24 @@ import { Pagination } from '../components/Pagination';
 import { usePager } from '../hooks/usePager';
 import { EXCHANGES, type ExchangeCode } from '../exchanges';
 type AccountPick = { value: string; name: string };
+
+const CREATE_KIND_KEY = 'fo.admin.followTemplate.createKind';
+
+function readCreateKind(): 'ratio' | 'ladder' {
+  try {
+    return localStorage.getItem(CREATE_KIND_KEY) === 'ladder' ? 'ladder' : 'ratio';
+  } catch {
+    return 'ratio';
+  }
+}
+
+function writeCreateKind(kind: 'ratio' | 'ladder') {
+  try {
+    localStorage.setItem(CREATE_KIND_KEY, kind);
+  } catch {
+    /* 浏览器禁止本地存储时，这次会话里仍按当前选择打开 */
+  }
+}
 
 function fmtAmt(n: any) {
   const v = Number(n);
@@ -33,8 +52,6 @@ function accountRows(t: any): { name: string; gid: string }[] {
 /** 跟单模板管理 */
 export function FollowTemplatesPage() {
   const [items, setItems] = useState<any[]>([]);
-  const [err, setErr] = useState('');
-  const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState('');
   const [loading, setLoading] = useState(false);
   const pager = usePager(20);
@@ -44,7 +61,7 @@ export function FollowTemplatesPage() {
     rows: { name: string; gid: string; missing: boolean }[];
   } | null>(null);
   const [formOpen, setFormOpen] = useState(false);
-  const [formErr, setFormErr] = useState('');
+  const formOpenRef = useRef(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [exchanges, setExchanges] = useState<ExchangeCode[]>([]);
@@ -55,27 +72,32 @@ export function FollowTemplatesPage() {
   const [accountOptions, setAccountOptions] = useState<AccountPick[]>([]);
   const [accountsReady, setAccountsReady] = useState(false);
   const [accountsLoading, setAccountsLoading] = useState(false);
-  const [accountsErr, setAccountsErr] = useState('');
   const [unitAmount, setUnitAmount] = useState('');
   const [maxPrincipal, setMaxPrincipal] = useState('');
   const [minInvestAmount, setMinInvestAmount] = useState('');
   const [active, setActive] = useState(true);
   const [isGlobal, setIsGlobal] = useState(false);
+  const [firstOrderPct, setFirstOrderPct] = useState('0.5');
+  const [addRules, setAddRules] = useState<string[]>([]);
+  const [rulesDraft, setRulesDraft] = useState<string[]>([]);
+  const [rulesOpen, setRulesOpen] = useState(false);
   const [listTab, setListTab] = useState<'global' | 'custom'>('global');
+  const [formKind, setFormKind] = useState<'ratio' | 'ladder'>('ratio');
   const [globalApplied, setGlobalApplied] = useState(false);
+  const [ladderAppliedId, setLadderAppliedId] = useState('');
   const [remark, setRemark] = useState('');
   const accountBoxRef = useRef<HTMLDivElement | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
-    setErr('');
     try {
       const r = await AdminApi.followTemplates();
       const list = Array.isArray(r.items) ? r.items : [];
       setItems(list);
       setGlobalApplied(!!(r as any).globalApplied);
+      setLadderAppliedId(String((r as any).ladderTemplateId || ''));
     } catch (e: any) {
-      setErr(e.message);
+      toast(e.message || '加载失败', 'err');
     } finally {
       setLoading(false);
     }
@@ -83,7 +105,6 @@ export function FollowTemplatesPage() {
 
   const loadAccountOptions = useCallback(async () => {
     setAccountsLoading(true);
-    setAccountsErr('');
     try {
       const r = await AdminApi.middlewareAccounts();
       const opts = (r.items || [])
@@ -94,14 +115,18 @@ export function FollowTemplatesPage() {
         .filter((a) => a.value);
       setAccountOptions(opts);
       setAccountsReady(true);
-      if (opts.length === 0) setAccountsErr('中间件未返回交易账户');
+      if (opts.length === 0 && formOpenRef.current) toast('中间件未返回交易账户', 'err');
     } catch (e: any) {
       setAccountsReady(false);
-      setAccountsErr(e.message || '拉取交易账户失败');
+      if (formOpenRef.current) toast(e.message || '拉取交易账户失败', 'err');
     } finally {
       setAccountsLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    formOpenRef.current = formOpen;
+  }, [formOpen]);
 
   useEffect(() => {
     load();
@@ -130,17 +155,38 @@ export function FollowTemplatesPage() {
     setMinInvestAmount('');
     setActive(true);
     setIsGlobal(false);
+    setFirstOrderPct('0.5');
+    setAddRules([]);
     setRemark('');
-    setFormErr('');
-    setAccountsErr('');
   }
 
   function openCreate(asGlobal: boolean) {
     resetForm();
-    setIsGlobal(asGlobal);
-    setMsg('');
+    const kind = asGlobal ? readCreateKind() : 'ratio';
+    setFormKind(kind);
+    if (kind === 'ladder') {
+      setIsGlobal(false);
+      setFirstOrderPct('0.5');
+    } else {
+      setIsGlobal(asGlobal);
+      setFirstOrderPct('0');
+    }
     setFormOpen(true);
     void loadAccountOptions();
+  }
+
+  function switchCreateKind(next: 'ratio' | 'ladder') {
+    if (editId || next === formKind) return;
+    setFormKind(next);
+    writeCreateKind(next);
+    if (next === 'ladder') {
+      setIsGlobal(false);
+      setFirstOrderPct((v) => (Number(v) > 0 ? v : '0.5'));
+    } else {
+      setIsGlobal(true);
+      setFirstOrderPct('0');
+      setRulesOpen(false);
+    }
   }
 
   function openEdit(t: any) {
@@ -170,11 +216,15 @@ export function FollowTemplatesPage() {
     setMaxPrincipal(String(t.maxPrincipal ?? ''));
     setMinInvestAmount(String(t.minInvestAmount ?? ''));
     setActive(t.active !== false);
-    setIsGlobal(!!t.isGlobal);
+    setFormKind(t.ruleKind === 'LADDER' ? 'ladder' : 'ratio');
+    setIsGlobal(!!t.isGlobal && t.ruleKind !== 'LADDER');
+    setFirstOrderPct(String(t.firstOrderPct ?? 0));
+    setAddRules(
+      (Array.isArray(t.addRules) ? t.addRules : []).map((r: any) =>
+        String(r.multiplier ?? r),
+      ),
+    );
     setRemark(t.remark || '');
-    setFormErr('');
-    setAccountsErr('');
-    setMsg('');
     setFormOpen(true);
     void loadAccountOptions();
   }
@@ -182,7 +232,36 @@ export function FollowTemplatesPage() {
   function closeForm() {
     if (busy === 'save') return;
     setFormOpen(false);
+    setRulesOpen(false);
     resetForm();
+  }
+
+  function openRules() {
+    setRulesDraft(addRules.map((x) => (Number(x) > 0 ? x : '')));
+    setRulesOpen(true);
+  }
+
+  function addRuleRow() {
+    setRulesDraft((prev) => (prev.length >= 40 ? prev : [...prev, '']));
+  }
+
+  function saveRules() {
+    const next: string[] = [];
+    for (let i = 0; i < rulesDraft.length; i++) {
+      const text = rulesDraft[i].trim();
+      if (!text) {
+        next.push('0');
+        continue;
+      }
+      const n = Number(text);
+      if (!Number.isFinite(n) || n <= 0 || n > 100) {
+        toast(`首仓金额 No.${i + 1} 的倍率须大于 0 且不超过 100，留空表示这次不补`, 'err');
+        return;
+      }
+      next.push(String(n));
+    }
+    setAddRules(next);
+    setRulesOpen(false);
   }
 
   const allExchangesOn = EXCHANGES.every((x) => exchanges.includes(x));
@@ -212,47 +291,61 @@ export function FollowTemplatesPage() {
   }
 
   async function save() {
-    setFormErr('');
     const ua = Number(unitAmount);
     const mp = Number(maxPrincipal);
     const mi = Number(minInvestAmount || 0);
     if (!name.trim()) {
-      setFormErr('请填写模板名');
+      toast('请填写模板名', 'err');
       return;
     }
     if (exchanges.length === 0) {
-      setFormErr('请选择交易所');
+      toast('请选择交易所', 'err');
       return;
     }
     if (!allAccounts && picked.length === 0) {
-      setFormErr('请选择交易账户，或选择全部账户');
+      toast('请选择交易账户，或选择全部账户', 'err');
       return;
     }
     if (!allAccounts) {
       if (!accountsReady) {
-        setFormErr('无法核对中间件交易账户，请先刷新账户');
+        toast('无法核对中间件交易账户，请先刷新账户', 'err');
         return;
       }
       const dead = picked.filter((a) => !accountOptions.some((o) => o.value === a.value));
       if (dead.length) {
-        setFormErr(`交易账户已失效：${dead.map((a) => a.name || a.value).join('、')}，请去掉后再保存`);
+        toast(`交易账户已失效：${dead.map((a) => a.name || a.value).join('、')}，请去掉后再保存`, 'err');
         return;
       }
     }
-    if (!Number.isFinite(ua) || ua < 0) {
-      setFormErr('请填写有效的单笔最小金额');
+    const ladder = formKind === 'ladder';
+    const pct = Number(firstOrderPct);
+    if (!ladder) {
+      if (!Number.isFinite(ua) || ua < 0) {
+        toast('请填写有效的单笔最小金额', 'err');
+        return;
+      }
+      if (!Number.isFinite(mp) || mp <= 0) {
+        toast('请填写有效的比例基准本金', 'err');
+        return;
+      }
+      if (!Number.isFinite(mi) || mi <= 0) {
+        toast('请填写有效的最少投入总本金', 'err');
+        return;
+      }
+      if (mp > 0 && ua > mp) {
+        toast('单笔最小金额不能大于比例基准本金', 'err');
+        return;
+      }
+    } else if (!Number.isFinite(pct) || pct <= 0 || pct > 100) {
+      toast('首仓比例须大于 0 且不超过 100', 'err');
       return;
     }
-    if (!Number.isFinite(mp) || mp <= 0) {
-      setFormErr('请填写有效的比例基准本金');
-      return;
-    }
-    if (!Number.isFinite(mi) || mi <= 0) {
-      setFormErr('请填写有效的最少投入总本金');
-      return;
-    }
-    if (mp > 0 && ua > mp) {
-      setFormErr('单笔最小金额不能大于比例基准本金');
+    const multipliers = addRules.map((x) => {
+      const text = String(x).trim();
+      return text ? Number(text) : 0;
+    });
+    if (ladder && multipliers.some((m) => !Number.isFinite(m) || m < 0 || m > 100)) {
+      toast('补仓倍率须大于 0 且不超过 100，留空表示这次不补', 'err');
       return;
     }
     setBusy('save');
@@ -269,38 +362,80 @@ export function FollowTemplatesPage() {
               accountGid: a.value,
               accountName: a.name || undefined,
             })),
-        unitAmount: ua,
-        maxPrincipal: mp,
-        minInvestAmount: mi,
+        unitAmount: ladder ? 0 : ua,
+        maxPrincipal: ladder ? 0 : mp,
+        minInvestAmount: ladder ? 0 : mi,
         active,
-        isGlobal,
+        isGlobal: ladder ? false : isGlobal,
+        ruleKind: ladder ? 'LADDER' : 'RATIO',
+        firstOrderPct: ladder ? pct : 0,
+        addRules: ladder ? multipliers.map((multiplier) => ({ multiplier })) : [],
         remark: remark.trim() || undefined,
       });
       if (!editId) {
-        setListTab(isGlobal ? 'global' : 'custom');
+        setListTab(ladder || isGlobal ? 'global' : 'custom');
         pager.setPage(1);
       }
-      setMsg(editId ? '' : '模板已创建');
+      toast(editId ? '模板已保存' : '模板已创建', 'ok');
       setFormOpen(false);
       resetForm();
       await load();
     } catch (e: any) {
-      setFormErr(e.message);
+      toast(e.message || '保存失败', 'err');
     } finally {
       setBusy('');
     }
   }
 
   async function applyGlobal(id: string, label: string) {
-    if (!(await confirmDialog(`将模板「${label}」应用到所有用户？之后新用户也使用这份模板。`))) return;
+    if (
+      !(await confirmDialog(
+        `将开仓倍数模板「${label}」应用到所有用户？这会取消账户比例模板和用户自选，同一时间只能用一种。`,
+      ))
+    ) {
+      return;
+    }
     setBusy(id);
-    setErr('');
     try {
       await AdminApi.applyGlobalTemplate(id);
-      setMsg('已应用到所有用户');
+      toast('已应用到所有用户', 'ok');
       await load();
     } catch (e: any) {
-      setErr(e.message);
+      toast(e.message || '应用失败', 'err');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function applyLadder(id: string, label: string) {
+    if (
+      !(await confirmDialog(
+        `应用账户比例模板「${label}」？这会取消正在用的开仓倍数模板和用户自选，同一时间只能用一种。`,
+      ))
+    ) {
+      return;
+    }
+    setBusy(id);
+    try {
+      await AdminApi.applyLadderTemplate(id);
+      toast('已应用账户比例模板，开仓倍数模板已取消', 'ok');
+      await load();
+    } catch (e: any) {
+      toast(e.message || '应用失败', 'err');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function cancelLadder(id: string, label: string) {
+    if (!(await confirmDialog(`取消应用账户比例模板「${label}」？取消后不会自动改回开仓倍数模板。`))) return;
+    setBusy(id);
+    try {
+      await AdminApi.cancelLadderTemplate(id);
+      toast('已取消账户比例模板', 'ok');
+      await load();
+    } catch (e: any) {
+      toast(e.message || '取消失败', 'err');
     } finally {
       setBusy('');
     }
@@ -315,13 +450,12 @@ export function FollowTemplatesPage() {
       return;
     }
     setBusy(id);
-    setErr('');
     try {
       await AdminApi.cancelGlobalTemplate(id);
-      setMsg('已取消应用');
+      toast('已取消应用', 'ok');
       await load();
     } catch (e: any) {
-      setErr(e.message);
+      toast(e.message || '取消失败', 'err');
     } finally {
       setBusy('');
     }
@@ -330,23 +464,23 @@ export function FollowTemplatesPage() {
   async function remove(id: string, label: string) {
     if (!(await confirmDialog(`删除模板「${label}」？`))) return;
     setBusy(id);
-    setErr('');
     try {
       await AdminApi.deleteFollowTemplate(id);
-      setMsg('已删除');
+      toast('已删除', 'ok');
       if (formOpen && editId === id) closeForm();
       await load();
     } catch (e: any) {
-      setErr(e.message);
+      toast(e.message || '删除失败', 'err');
     } finally {
       setBusy('');
     }
   }
 
-  const filtered = useMemo(
-    () => items.filter((t) => (listTab === 'global' ? !!t.isGlobal : !t.isGlobal)),
-    [items, listTab],
-  );
+  const filtered = useMemo(() => {
+    const isLadder = (t: any) => t.ruleKind === 'LADDER';
+    if (listTab === 'global') return items.filter((t) => isLadder(t) || !!t.isGlobal);
+    return items.filter((t) => !isLadder(t) && !t.isGlobal);
+  }, [items, listTab]);
 
   useEffect(() => {
     pager.setTotal(filtered.length);
@@ -387,9 +521,6 @@ export function FollowTemplatesPage() {
 
   return (
     <div className="page-list">
-      {err ? <p className="err">{err}</p> : null}
-      {msg ? <p className="hint">{msg}</p> : null}
-
       <div className="card list-loading-wrap">
         <ListLoading show={loading} text="加载中…" />
         <div className="row">
@@ -450,7 +581,15 @@ export function FollowTemplatesPage() {
                 <tr key={t.id}>
                   <td title={t.name}>
                     {t.name}
+                    {Number(t.firstOrderPct) > 0 ? (
+                      <div className="hint">
+                        首仓 {fmtAmt(t.firstOrderPct)}% · 补仓 {(t.addRules || []).length} 档
+                      </div>
+                    ) : null}
                     {t.isGlobal && globalApplied ? (
+                      <span className="badge ok" style={{ marginLeft: 6 }}>已应用</span>
+                    ) : null}
+                    {t.ruleKind === 'LADDER' && ladderAppliedId === t.id ? (
                       <span className="badge ok" style={{ marginLeft: 6 }}>已应用</span>
                     ) : null}
                   </td>
@@ -476,9 +615,9 @@ export function FollowTemplatesPage() {
                     )}
                   </td>
                   <td title={exchangeText(t)}>{exchangeText(t)}</td>
-                  <td className="mono">{fmtAmt(t.unitAmount)}</td>
-                  <td className="mono">{fmtAmt(t.minInvestAmount)}</td>
-                  <td className="mono">{fmtAmt(t.maxPrincipal)}</td>
+                  <td className="mono">{t.ruleKind === 'LADDER' ? '—' : fmtAmt(t.unitAmount)}</td>
+                  <td className="mono">{t.ruleKind === 'LADDER' ? '—' : fmtAmt(t.minInvestAmount)}</td>
+                  <td className="mono">{t.ruleKind === 'LADDER' ? '—' : fmtAmt(t.maxPrincipal)}</td>
                   <td>
                     {stale.length ? (
                       <span
@@ -503,6 +642,16 @@ export function FollowTemplatesPage() {
                     ) : null}
                     {t.isGlobal && globalApplied ? (
                       <button className="ghost" disabled={!!busy} onClick={() => cancelGlobal(t.id, t.name)}>
+                        取消应用
+                      </button>
+                    ) : null}
+                    {t.ruleKind === 'LADDER' && ladderAppliedId !== t.id ? (
+                      <button className="ghost" disabled={!!busy} onClick={() => applyLadder(t.id, t.name)}>
+                        应用
+                      </button>
+                    ) : null}
+                    {t.ruleKind === 'LADDER' && ladderAppliedId === t.id ? (
+                      <button className="ghost" disabled={!!busy} onClick={() => cancelLadder(t.id, t.name)}>
                         取消应用
                       </button>
                     ) : null}
@@ -567,24 +716,45 @@ export function FollowTemplatesPage() {
       {formOpen ? (
         <div className="modal-backdrop" onClick={closeForm}>
           <div
-            className="modal-panel"
+            className={`modal-panel${!editId && (isGlobal || formKind === 'ladder') ? ' tpl-kind-modal' : ''}`}
             onClick={(e) => e.stopPropagation()}
             style={{ maxWidth: 820 }}
           >
             <div className="modal-head">
               <h3>
                 {editId
-                  ? isGlobal
-                    ? '编辑全局模板'
-                    : '编辑自定义模板'
-                  : isGlobal
-                    ? '创建全局模板'
-                    : '创建自定义模板'}
+                  ? formKind === 'ladder'
+                    ? '编辑账户比例模板'
+                    : isGlobal
+                      ? '编辑全局模板'
+                      : '编辑自定义模板'
+                  : formKind === 'ladder'
+                    ? '创建账户比例模板'
+                    : isGlobal
+                      ? '创建全局模板'
+                      : '创建自定义模板'}
               </h3>
               <ModalCloseButton onClick={closeForm} disabled={busy === 'save'} />
             </div>
 
-            {formErr ? <p className="err">{formErr}</p> : null}
+            {!editId && (isGlobal || formKind === 'ladder') ? (
+              <div className="tabs" style={{ marginTop: -4 }}>
+                <button
+                  type="button"
+                  className={formKind === 'ratio' ? 'tab active' : 'tab ghost'}
+                  onClick={() => switchCreateKind('ratio')}
+                >
+                  开仓倍数
+                </button>
+                <button
+                  type="button"
+                  className={formKind === 'ladder' ? 'tab active' : 'tab ghost'}
+                  onClick={() => switchCreateKind('ladder')}
+                >
+                  账户比例模板
+                </button>
+              </div>
+            ) : null}
 
             <div className="tpl-form">
             <div className="tpl-form-row">
@@ -706,9 +876,9 @@ export function FollowTemplatesPage() {
                 </div>
               ) : null}
             </div>
-            {accountsErr ? <p className="err" style={{ margin: '6px 0 0' }}>{accountsErr}</p> : null}
             </div>
 
+            {formKind === 'ratio' ? (
             <div className="tpl-form-row three">
               <div className="tpl-field">
                 <label>单笔最小金额</label>
@@ -735,16 +905,45 @@ export function FollowTemplatesPage() {
                 />
               </div>
             </div>
+            ) : null}
 
+            {formKind === 'ladder' ? (
+              <div className="tpl-ladder">
+                <div className="tpl-ladder-block">
+                  <div className="tpl-inline">
+                    <label>首仓占自己账户金额 %</label>
+                    <input
+                      value={firstOrderPct}
+                      onChange={(e) => setFirstOrderPct(e.target.value)}
+                      placeholder="0.5"
+                    />
+                  </div>
+                  <p className="hint">没有这方向的仓时，名义金额 = 该用户合约里这一档结算币 × 这个百分比。USDT 永续用 USDT，USDC 永续用 USDC，跟信号的产品码走。平仓按这一档实际开出来的数量平。</p>
+                </div>
+                <div className="tpl-ladder-block">
+                  <label>补仓倍率</label>
+                  <p className="hint">已有仓时按这一档倍率自己算数量，币种和方向跟信号，不跟信号的数量对齐。</p>
+                  <button type="button" className="ghost" onClick={openRules}>
+                    查看{addRules.length ? `（${addRules.length}）` : ''}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            </div>
+
+            <div className="tpl-form-foot">
             <div className="tpl-checks">
               <label>
                 <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
                 启用
               </label>
               <span className="hint">
-                {isGlobal
-                  ? '全系统只能有一个。保存后在「全局模板」里点「应用」，所有用户都用这一份。'
-                  : '开仓倍数 = 最少投入总本金 ÷ 比例基准本金。'}
+                {formKind === 'ladder'
+                  ? '保存后在「账户比例模板」里点「应用」。应用后会取消开仓倍数模板和用户自选。'
+                  : isGlobal
+                    ? '全系统只能有一个开仓倍数全局模板。应用后会取消账户比例模板和用户自选。'
+                    : '开仓倍数 = 最少投入总本金 ÷ 比例基准本金。'}
               </span>
             </div>
 
@@ -754,14 +953,90 @@ export function FollowTemplatesPage() {
                   ? '保存中…'
                   : editId
                     ? '保存修改'
-                    : isGlobal
-                      ? '创建全局模板'
-                      : '创建自定义模板'}
+                    : formKind === 'ladder'
+                      ? '创建账户比例模板'
+                      : isGlobal
+                        ? '创建全局模板'
+                        : '创建自定义模板'}
               </button>
               <button type="button" className="ghost" onClick={closeForm} disabled={busy === 'save'}>
                 取消
               </button>
             </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {formOpen && formKind === 'ladder' && rulesOpen ? (
+        <div className="modal-backdrop tpl-rules-mask" onClick={() => setRulesOpen(false)}>
+          <div
+            className="modal-panel"
+            style={{ maxWidth: 640 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-head">
+              <h3>补仓规则</h3>
+              <ModalCloseButton onClick={() => setRulesOpen(false)} />
+            </div>
+            <div className="tpl-rules-hint">
+              <p className="hint">点 + 增加一行。填写倍率后点保存才写入列表。留空表示这次不补仓。</p>
+              <button type="button" className="tpl-plus" title="添加一行" onClick={addRuleRow}>
+                +
+              </button>
+            </div>
+            {rulesDraft.length ? (
+              <table className="tpl-rules-table">
+                <thead>
+                  <tr>
+                    <th>次序</th>
+                    <th>倍率</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rulesDraft.map((m, i) => (
+                    <tr key={i}>
+                      <td>首仓金额 No.{i + 1}</td>
+                      <td>
+                        <input
+                          className="tpl-rule-input"
+                          value={m}
+                          placeholder="留空则不补"
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setRulesDraft((prev) => prev.map((x, idx) => (idx === i ? v : x)));
+                          }}
+                        />
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="tpl-icon-del"
+                          title="删除"
+                          aria-label="删除"
+                          onClick={() => setRulesDraft((prev) => prev.filter((_, idx) => idx !== i))}
+                        >
+                          <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path
+                              fill="currentColor"
+                              d="M9 3.5A1.5 1.5 0 0 1 10.5 2h3A1.5 1.5 0 0 1 15 3.5V4h4.25a.75.75 0 0 1 0 1.5h-.72l-.7 12.15A2.25 2.25 0 0 1 15.59 20H8.41a2.25 2.25 0 0 1-2.24-2.35L5.47 5.5H4.75a.75.75 0 0 1 0-1.5H9v-.5Zm1.5.5h3v-.5h-3V4ZM7 5.5l.68 11.9a.75.75 0 0 0 .75.6h7.14a.75.75 0 0 0 .75-.6L17 5.5H7Zm3.25 2.25a.75.75 0 0 1 .75.75v7a.75.75 0 0 1-1.5 0v-7a.75.75 0 0 1 .75-.75Zm3.5 0a.75.75 0 0 1 .75.75v7a.75.75 0 0 1-1.5 0v-7a.75.75 0 0 1 .75-.75Z"
+                            />
+                          </svg>
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className="hint">还没有补仓规则。点右上角 + 逐行添加。</p>
+            )}
+            <div className="row" style={{ marginTop: 14 }}>
+              <button type="button" onClick={saveRules}>保存</button>
+              <button type="button" className="ghost" onClick={() => setRulesOpen(false)}>
+                取消
+              </button>
             </div>
           </div>
         </div>

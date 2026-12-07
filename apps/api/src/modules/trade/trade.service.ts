@@ -343,7 +343,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     const accountType = dto.accountType || 'future';
     const isFutures = isFuturesAccountType(accountType);
     const { tradeType, isOpen } = this.deriveTradeType(dto, isFutures);
-    // 开仓必须点卡 ≥ 后台配置门槛; 平仓不限制
+    // 开仓必须点卡 > 0，且不低于后台门槛；平仓不限制
     if (isOpen) {
       await this.checkOpenPointGate(userId, { assert: true });
     }
@@ -3796,6 +3796,495 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     return rows;
   }
 
+  /** 合约账户 USDT 总额缓存，避免同一轮信号对同一用户反复查余额 */
+  private usdtEquityCache = new Map<string, { at: number; usdt: number }>();
+
+  /**
+   * 账户比例模板的开仓数量。币种和方向跟信号，数量不跟信号数量对齐。
+   * 没有档位是首仓：名义金额 = 该信号结算币的合约余额 × 首仓百分比。
+   * USDT 永续用 USDT，USDC 永续用 USDC，跟信号产品码走，不读 BNFCR。
+   * 余额由后台提前刷新，这里只读缓存，不下单时再查。
+   * 已有 n 档时，下一笔用第 n 条倍率。平仓会把档位减 1，所以到顶后再平还能再开。
+   * 首仓数量不够一张时，后面的倍率一律不开。
+   */
+  async sizeAccountLadder(params: {
+    userId: string;
+    exchange: Exchange;
+    accountType?: string | null;
+    apiCode?: string | null;
+    coinName: string;
+    equalCoinName?: string | null;
+    positionSide?: string | null;
+    price?: string | number | null;
+    firstOrderPct: number;
+    addMultipliers: number[];
+  }): Promise<
+    | {
+        ok: true;
+        skip?: false;
+        amount: number;
+        notional: number;
+        equity: number;
+        step: number;
+        multiplier: number;
+      }
+    | { ok: true; skip: true; step: number; topped: boolean }
+    | { ok: false; error: string }
+  > {
+    const ready = await this.ladderNotional(params);
+    if (!ready.ok) return ready;
+    const firstAmount = Number((ready.firstNotional / ready.price).toPrecision(12));
+    if (!Number.isFinite(firstAmount) || firstAmount <= 0) {
+      return { ok: false, error: `按账户比例算出的数量无效 ${firstAmount}` };
+    }
+    // 首仓是后面每一档的底。不够一张就停，不能靠倍率把后面的档继续开出去。
+    const firstOpen = await this.ladderFirstCanOpen(params, firstAmount);
+    if (!firstOpen.ok) return firstOpen;
+    const localQty = await this.getOpenLocalQty({
+      userId: params.userId,
+      exchange: params.exchange,
+      coinName: params.coinName,
+      equalCoinName: params.equalCoinName,
+      positionSide: params.positionSide,
+      apiCode: params.apiCode,
+    });
+    const depth = await this.ladderDepth(params);
+    if (!(localQty > 1e-12) || depth <= 0) {
+      return {
+        ok: true,
+        amount: firstAmount,
+        notional: ready.firstNotional,
+        equity: ready.equity,
+        step: 0,
+        multiplier: 1,
+      };
+    }
+    const step = depth;
+    if (step - 1 >= params.addMultipliers.length) {
+      return { ok: true, skip: true, step, topped: true };
+    }
+    const rule = params.addMultipliers[step - 1];
+    if (!(Number(rule) > 0)) {
+      return { ok: true, skip: true, step, topped: false };
+    }
+    const multiplier = Number(rule);
+    const notional = ready.firstNotional * multiplier;
+    const amount = Number((notional / ready.price).toPrecision(12));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return { ok: false, error: `按账户比例算出的数量无效 ${amount}` };
+    }
+    return { ok: true, amount, notional, equity: ready.equity, step, multiplier };
+  }
+
+  /**
+   * 账户比例模板的平仓数量：减当前最上面一档。
+   * 数量用这一档当时的实际开仓数（已成交用成交量，否则用委托量），不按当前余额和倍率重算。
+   * 这一档没有数量时只退档，不下单。
+   */
+  async sizeAccountLadderClose(params: {
+    userId: string;
+    exchange: Exchange;
+    accountType?: string | null;
+    apiCode?: string | null;
+    coinName: string;
+    equalCoinName?: string | null;
+    positionSide?: string | null;
+    price?: string | number | null;
+    firstOrderPct: number;
+    addMultipliers: number[];
+  }): Promise<
+    | { ok: true; unwind: true; step: number }
+    | {
+        ok: true;
+        unwind?: false;
+        amount: number;
+        notional: number;
+        equity: number;
+        step: number;
+        multiplier: number;
+      }
+    | { ok: false; error: string }
+  > {
+    const localQty = await this.getOpenLocalQty({
+      userId: params.userId,
+      exchange: params.exchange,
+      coinName: params.coinName,
+      equalCoinName: params.equalCoinName,
+      positionSide: params.positionSide,
+      apiCode: params.apiCode,
+    });
+    if (!(localQty > 1e-12)) return { ok: false, error: '没有可平的持仓' };
+    const slots = await this.ladderOpenSlots(params);
+    const depth = await this.ladderDepth(params);
+    if (depth <= 0 || !slots.length) return { ok: false, error: '没有可减的档位' };
+    const top = slots[Math.min(depth, slots.length) - 1];
+    const step = Math.min(depth, slots.length) - 1;
+    const err = String(top.errorMsg || '');
+    if (top.status === 'CANCELLED' && err.startsWith('不补仓:')) {
+      return { ok: true, unwind: true, step };
+    }
+    const filled = Number(top.filledAmt ?? 0);
+    const ordered = Number(top.orderAmt ?? 0);
+    const consumed = Number(top.consumedAmt ?? 0);
+    const opened = filled > 1e-12 ? filled : ordered;
+    const remain = opened - consumed;
+    if (!(remain > 1e-12)) return { ok: true, unwind: true, step };
+    let amount = remain > localQty ? localQty : remain;
+    amount = Number(amount.toPrecision(12));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return { ok: false, error: `这一档的开仓数量无效 ${amount}` };
+    }
+    let multiplier = step === 0 ? 1 : 0;
+    let notional = 0;
+    let equity = 0;
+    try {
+      const body = top.requestBody ? JSON.parse(top.requestBody) : {};
+      if (Number(body.multiplier) > 0) multiplier = Number(body.multiplier);
+      if (Number(body.notional) > 0) notional = Number(body.notional);
+      if (Number(body.equity) > 0) equity = Number(body.equity);
+    } catch {
+      /* 开仓记录没有数量明细时，仍按实际数量平 */
+    }
+    return { ok: true, amount, notional, equity, step, multiplier };
+  }
+
+  private async ladderNotional(params: {
+    userId: string;
+    exchange: Exchange;
+    accountType?: string | null;
+    apiCode?: string | null;
+    price?: string | number | null;
+    firstOrderPct: number;
+  }): Promise<
+    { ok: true; equity: number; price: number; firstNotional: number } | { ok: false; error: string }
+  > {
+    const pct = Number(params.firstOrderPct);
+    if (!(pct > 0) || pct > 100) return { ok: false, error: `首仓比例无效 ${params.firstOrderPct}` };
+    const price = Number(params.price);
+    if (!Number.isFinite(price) || price <= 0) {
+      return { ok: false, error: '信号没有价格，无法按账户比例计算数量' };
+    }
+    const asset = this.ladderMarginAsset(params.apiCode);
+    const equity = this.readFutureMargin(params.userId, params.exchange, 'future', asset);
+    if (equity == null) {
+      return { ok: false, error: `合约 ${asset} 余额还没刷新到，无法按首仓比例开仓` };
+    }
+    if (!(equity > 0)) {
+      return { ok: false, error: `合约 ${asset} 为 0，无法按首仓比例开仓` };
+    }
+    return { ok: true, equity, price, firstNotional: (equity * pct) / 100 };
+  }
+
+  /** 首仓按交易对步进取整后仍不够一张，则整段档位都不开。 */
+  private async ladderFirstCanOpen(
+    params: {
+      exchange: Exchange;
+      accountType?: string | null;
+      apiCode?: string | null;
+      coinName: string;
+      equalCoinName?: string | null;
+    },
+    firstAmount: number,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    const accountType =
+      params.accountType || accountTypeFromEqualCoin(params.equalCoinName || 'PC');
+    let spec;
+    try {
+      spec = await this.resolveSymbolSpec(params.exchange, {
+        apiCode: params.apiCode || undefined,
+        coinName: params.coinName,
+        equalCoinName: params.equalCoinName || undefined,
+        accountType,
+        symbol: `${params.coinName}/${params.equalCoinName || ''}`,
+      });
+    } catch {
+      return { ok: false, error: '交易对下单规则没取到，首仓先不开' };
+    }
+    const snapped = snapCoinAmt(firstAmount, spec);
+    const tooSmall =
+      !(snapped > 0) ||
+      (isFuturesAccountType(accountType) && !isAtLeastOneContract(snapped, spec));
+    if (tooSmall) return { ok: false, error: '首仓金额过小，开不了仓' };
+    return { ok: true };
+  }
+
+  /** 跟开仓倍数同一套产品码：USDC 永续用 USDC，其余用 USDT。 */
+  private ladderMarginAsset(apiCode?: string | null): 'USDT' | 'USDC' {
+    const info = lookupApiCode(String(apiCode || ''));
+    return info?.kind === 'usdc-perp' ? 'USDC' : 'USDT';
+  }
+
+  /** 合约里该结算币的 net（可用+占用）。USDT 产品上，有的所把这一行写成 U。 */
+  private futureMarginUsdt(
+    assets: { asset?: string; total?: string | number }[],
+    asset: 'USDT' | 'USDC' = 'USDT',
+  ): number {
+    const rows = assets || [];
+    const amount = (name: string) => {
+      const row = rows.find((a) => String(a.asset || '').trim().toUpperCase() === name);
+      const n = Number(row?.total ?? 0);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    };
+    if (asset === 'USDC') return amount('USDC');
+    return amount('USDT') || amount('U');
+  }
+
+  private futureMarginKey(
+    userId: string,
+    exchange: Exchange,
+    accountType: string | null | undefined,
+    asset: 'USDT' | 'USDC',
+  ): string {
+    const type = String(accountType || 'future').trim() || 'future';
+    return `${userId}|${exchange}|${type}|${asset}`;
+  }
+
+  /** 开仓只读缓存，不看出缓存写了多久。还没有过任何一次结果时返回 null，不打交易所。 */
+  private readFutureMargin(
+    userId: string,
+    exchange: Exchange,
+    accountType: string | null | undefined,
+    asset: 'USDT' | 'USDC',
+  ): number | null {
+    const hit = this.usdtEquityCache.get(this.futureMarginKey(userId, exchange, accountType, asset));
+    if (!hit) return null;
+    return hit.usdt;
+  }
+
+  /** 一次 QueryBalance 同时写入 USDT 和 USDC，开仓按产品码取其中一行。 */
+  private async refreshFutureMargins(
+    userId: string,
+    exchange: Exchange,
+    accountType: string | null | undefined,
+  ): Promise<boolean> {
+    const type = String(accountType || 'future').trim() || 'future';
+    try {
+      const bal = await this.queryBalance(userId, exchange, type);
+      const assets = bal.assets || [];
+      const now = Date.now();
+      for (const asset of ['USDT', 'USDC'] as const) {
+        this.usdtEquityCache.set(this.futureMarginKey(userId, exchange, type, asset), {
+          at: now,
+          usdt: this.futureMarginUsdt(assets, asset),
+        });
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * 账户比例模板开仓前的余额。只在跟单开着、模板已应用时由后台调用。
+   * 同一代理上的人分批查，避免 15 人同时打满这一条 IP。
+   */
+  async warmLadderMargins(): Promise<void> {
+    const tpl = await this.appliedLadderTemplate();
+    if (!tpl) return;
+    const listed = (tpl.exchanges || []).map((e) => e.exchange);
+    if (!tpl.allExchanges && listed.length === 0) return;
+    const exchangeWhere = tpl.allExchanges ? { active: true } : { active: true, exchange: { in: listed } };
+    const users = await this.prisma.user.findMany({
+      where: {
+        status: 'ACTIVE',
+        followEnabled: true,
+        isPlatform: false,
+        exchangeKeys: { some: exchangeWhere },
+      },
+      select: {
+        id: true,
+        exchangeKeys: { where: exchangeWhere, select: { exchange: true } },
+      },
+    });
+    if (!users.length) return;
+
+    const groups = new Map<string, { userId: string; exchange: Exchange }[]>();
+    for (const u of users) {
+      let proxyId = 'direct';
+      try {
+        const proxy = await this.ipPool.resolveProxyForUser(u.id);
+        if (proxy?.id) proxyId = proxy.id;
+      } catch {
+        proxyId = 'direct';
+      }
+      const seen = new Set<string>();
+      for (const key of u.exchangeKeys) {
+        if (seen.has(key.exchange)) continue;
+        seen.add(key.exchange);
+        const list = groups.get(proxyId) || [];
+        list.push({ userId: u.id, exchange: key.exchange });
+        groups.set(proxyId, list);
+      }
+    }
+
+    let ok = 0;
+    let fail = 0;
+    await Promise.all(
+      [...groups.values()].map(async (list) => {
+        for (let i = 0; i < list.length; i += 2) {
+          const batch = list.slice(i, i + 2);
+          await Promise.all(
+            batch.map(async (job) => {
+              const done = await this.refreshFutureMargins(job.userId, job.exchange, 'future');
+              if (done) ok += 1;
+              else fail += 1;
+            }),
+          );
+        }
+      }),
+    );
+    this.logger.log(`合约余额预热: ${users.length} 人，成功 ${ok}，失败 ${fail}`);
+  }
+
+  /**
+   * 当前还占着几档。开仓加 1，平仓减 1。
+   * 中间留空的不补占档；已经到顶之后的不补不占档，这样平一笔就能从顶上退回来。
+   */
+  private async ladderDepth(params: {
+    userId: string;
+    exchange: Exchange;
+    apiCode?: string | null;
+    coinName: string;
+    equalCoinName?: string | null;
+    positionSide?: string | null;
+  }): Promise<number> {
+    const coinName = String(params.coinName || '').trim().toUpperCase();
+    const equalCoinName = String(params.equalCoinName || '').trim().toUpperCase();
+    const positionSide = String(params.positionSide || 'long').toLowerCase().includes('short')
+      ? 'short'
+      : 'long';
+    const apiCode = String(params.apiCode || '').trim().toLowerCase();
+    const pos = await this.prisma.userPosition.findFirst({
+      where: {
+        userId: params.userId,
+        exchange: params.exchange,
+        coinName,
+        equalCoinName,
+        positionSide,
+        apiCode,
+        status: 'OPEN',
+        qty: { gt: 0 },
+      },
+      select: { openedAt: true },
+      orderBy: { openedAt: 'asc' },
+    });
+    const since = pos?.openedAt ? { createdAt: { gte: pos.openedAt } } : {};
+    const base = {
+      userId: params.userId,
+      exchange: params.exchange,
+      coinName,
+      equalCoinName,
+      positionSide,
+      ...since,
+    };
+    const [opens, closes] = await Promise.all([
+      this.prisma.signalFollowLog.count({
+        where: { ...base, ...this.ladderOpenStepWhere() },
+      }),
+      this.prisma.signalFollowLog.count({
+        where: {
+          ...base,
+          isOpen: false,
+          OR: [
+            { status: { in: ['PLACED', 'FILLED'] } },
+            { status: 'CANCELLED', errorMsg: { startsWith: '减档:' } },
+          ],
+        },
+      }),
+    ]);
+    return Math.max(0, opens - closes);
+  }
+
+  /** 这一轮仓里占档的开仓，按时间从早到晚。下标 0 是首仓。 */
+  private async ladderOpenSlots(params: {
+    userId: string;
+    exchange: Exchange;
+    apiCode?: string | null;
+    coinName: string;
+    equalCoinName?: string | null;
+    positionSide?: string | null;
+  }): Promise<
+    {
+      status: string;
+      errorMsg: string | null;
+      orderAmt: unknown;
+      filledAmt: unknown;
+      consumedAmt: unknown;
+      requestBody: string | null;
+    }[]
+  > {
+    const scope = await this.ladderLogScope(params);
+    return this.prisma.signalFollowLog.findMany({
+      where: { ...scope.base, ...this.ladderOpenStepWhere() },
+      orderBy: { createdAt: 'asc' },
+      select: {
+        status: true,
+        errorMsg: true,
+        orderAmt: true,
+        filledAmt: true,
+        consumedAmt: true,
+        requestBody: true,
+      },
+    });
+  }
+
+  private ladderOpenStepWhere() {
+    return {
+      isOpen: true as const,
+      OR: [
+        { status: { in: ['PLACED', 'FILLED'] as ['PLACED', 'FILLED'] } },
+        {
+          status: 'CANCELLED' as const,
+          AND: [
+            { errorMsg: { startsWith: '不补仓:' } },
+            { NOT: { errorMsg: { startsWith: '不补仓:已到顶' } } },
+          ],
+        },
+      ],
+    };
+  }
+
+  private async ladderLogScope(params: {
+    userId: string;
+    exchange: Exchange;
+    apiCode?: string | null;
+    coinName: string;
+    equalCoinName?: string | null;
+    positionSide?: string | null;
+  }): Promise<{ base: Record<string, unknown> }> {
+    const coinName = String(params.coinName || '').trim().toUpperCase();
+    const equalCoinName = String(params.equalCoinName || '').trim().toUpperCase();
+    const positionSide = String(params.positionSide || 'long').toLowerCase().includes('short')
+      ? 'short'
+      : 'long';
+    const apiCode = String(params.apiCode || '').trim().toLowerCase();
+    const pos = await this.prisma.userPosition.findFirst({
+      where: {
+        userId: params.userId,
+        exchange: params.exchange,
+        coinName,
+        equalCoinName,
+        positionSide,
+        apiCode,
+        status: 'OPEN',
+        qty: { gt: 0 },
+      },
+      select: { openedAt: true },
+      orderBy: { openedAt: 'asc' },
+    });
+    const since = pos?.openedAt ? { createdAt: { gte: pos.openedAt } } : {};
+    return {
+      base: {
+        userId: params.userId,
+        exchange: params.exchange,
+        coinName,
+        equalCoinName,
+        positionSide,
+        ...since,
+      },
+    };
+  }
+
   /** 开仓倍数 = 模板最少投入总本金 / 比例基准本金。全体用户共用，不读用户填写值。 */
   private templateOpenRatio(template: {
     minInvestAmount?: unknown;
@@ -3815,6 +4304,8 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
   ): Promise<number | null> {
     const gid = String(accountGid || '').trim();
     if (!gid) return null;
+    const ladderTpl = await this.appliedLadderTemplate();
+    if (ladderTpl && this.templateCovers(ladderTpl, exchange, gid)) return null;
     const globalTpl = await this.appliedGlobalTemplate();
     if (globalTpl) {
       if (!globalTpl.active || !this.templateCovers(globalTpl, exchange, gid)) return null;
@@ -4219,6 +4710,10 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
       const accountGid = String(params.accountGid || pos.accountGid || '').trim();
       if (!accountGid) {
         return { action: 'skip', localQty, message: 'no-accountGid' };
+      }
+      const ladderTpl = await this.appliedLadderTemplate();
+      if (ladderTpl && this.templateCovers(ladderTpl, params.exchange, accountGid)) {
+        return { action: 'noop', localQty, message: 'ladder-own-qty' };
       }
       const apiCode =
         String(pos.apiCode || wantCode || '').trim().toLowerCase() ||
@@ -5022,7 +5517,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     return Number(card?.balance ?? 0);
   }
 
-  /** 开仓所需最低点卡余额 (SystemConfig, 默认 0=不限制) */
+  /** 开仓额外最低点卡。0 表示不另设门槛，但余额仍须大于 0 */
   async getOpenMinPointBalance(): Promise<number> {
     const row = await this.prisma.systemConfig.findUnique({
       where: { key: 'open_min_point_balance' },
@@ -5041,7 +5536,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
       create: {
         key: 'open_min_point_balance',
         value: String(v),
-        remark: '开仓/跟单开仓所需最低点卡余额, 低于则禁止开仓',
+        remark: '开仓/跟单开仓额外最低点卡。0 表示不另设门槛，但余额小于等于 0 仍禁止开仓',
       },
       update: { value: String(v) },
     });
@@ -5050,19 +5545,22 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * 开仓点卡门槛检查。平仓不受限。
+   * 余额小于等于 0 一律不能开仓；后台另设门槛时还须达到该门槛。
    * 返回是否足够; 不足时抛错 (assert=true) 或仅返回结果。
    */
   async checkOpenPointGate(userId: string, opts?: { assert?: boolean }) {
     const min = await this.getOpenMinPointBalance();
     const balance = await this.getPointBalance(userId);
-    const ok = balance >= min;
+    const ok = balance > 0 && balance >= min;
     const result = {
       ok,
       pointBalance: balance,
       openMinPointBalance: min,
       message: ok
         ? null
-        : `点卡不足, 无法开仓 (当前 ${balance}, 需 ≥ ${min})`,
+        : balance <= 0
+          ? `点卡不足, 无法开仓 (当前 ${balance}, 点卡须大于 0)`
+          : `点卡不足, 无法开仓 (当前 ${balance}, 需 ≥ ${min})`,
     };
     if (opts?.assert && !ok) {
       throw new BadRequestException(result.message || '点卡不足, 无法开仓');
@@ -5106,6 +5604,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
 
   private static readonly CFG_GLOBAL_APPLIED = 'follow_global_applied';
   private static readonly CFG_USER_CUSTOM = 'follow_user_custom_template';
+  private static readonly CFG_LADDER_TEMPLATE_ID = 'follow_ladder_template_id';
 
   private async readConfigFlag(key: string): Promise<boolean> {
     const row = await this.prisma.systemConfig.findUnique({ where: { key } });
@@ -5121,6 +5620,19 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  private async readConfigText(key: string): Promise<string> {
+    const row = await this.prisma.systemConfig.findUnique({ where: { key } });
+    return String(row?.value || '').trim();
+  }
+
+  private async writeConfigText(key: string, value: string, remark: string) {
+    await this.prisma.systemConfig.upsert({
+      where: { key },
+      create: { key, value, remark },
+      update: { value },
+    });
+  }
+
   private globalTemplateQuery() {
     return {
       exchanges: { select: { exchange: true }, orderBy: { exchange: 'asc' as const } },
@@ -5128,6 +5640,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
         select: { accountGid: true, accountName: true },
         orderBy: { accountName: 'asc' as const },
       },
+      addRules: { select: { sort: true, multiplier: true }, orderBy: { sort: 'asc' as const } },
     };
   }
 
@@ -5136,7 +5649,17 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     const applied = await this.readConfigFlag(TradeService.CFG_GLOBAL_APPLIED);
     if (!applied) return null;
     return this.prisma.followTemplate.findFirst({
-      where: { isGlobal: true },
+      where: { isGlobal: true, ruleKind: 'RATIO' },
+      include: this.globalTemplateQuery(),
+    });
+  }
+
+  /** 已应用的账户比例模板。和开仓倍数模板互斥。 */
+  private async appliedLadderTemplate() {
+    const id = await this.readConfigText(TradeService.CFG_LADDER_TEMPLATE_ID);
+    if (!id) return null;
+    return this.prisma.followTemplate.findFirst({
+      where: { id, ruleKind: 'LADDER', active: true },
       include: this.globalTemplateQuery(),
     });
   }
@@ -5164,17 +5687,19 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
   }
 
   async followTemplatePolicy() {
-    const [globalApplied, userCustomEnabled, globalTemplate] = await Promise.all([
+    const [globalApplied, userCustomEnabled, globalTemplate, ladderTemplate] = await Promise.all([
       this.readConfigFlag(TradeService.CFG_GLOBAL_APPLIED),
       this.readConfigFlag(TradeService.CFG_USER_CUSTOM),
       this.prisma.followTemplate.findFirst({
-        where: { isGlobal: true },
+        where: { isGlobal: true, ruleKind: 'RATIO' },
         include: this.globalTemplateQuery(),
       }),
+      this.appliedLadderTemplate(),
     ]);
     return {
       globalApplied,
       userCustomEnabled,
+      ladderApplied: !!ladderTemplate,
       globalTemplate: globalTemplate
         ? {
             id: globalTemplate.id,
@@ -5188,6 +5713,9 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
             exchanges: globalTemplate.exchanges.map((e) => e.exchange),
             accountName: this.accountSummary(globalTemplate),
           }
+        : null,
+      ladderTemplate: ladderTemplate
+        ? { id: ladderTemplate.id, name: ladderTemplate.name, active: ladderTemplate.active }
         : null,
     };
   }
@@ -5232,7 +5760,9 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
       where: { id: templateId },
       include: this.globalTemplateQuery(),
     });
-    if (!tpl || !tpl.isGlobal) throw new BadRequestException('请先把该模板设为全局模板并保存');
+    if (!tpl || !tpl.isGlobal || tpl.ruleKind === 'LADDER') {
+      throw new BadRequestException('请先把开仓倍数模板设为全局模板并保存');
+    }
     if (!tpl.active) throw new BadRequestException('全局模板已停用');
     if (this.templateOpenRatio(tpl) == null) {
       throw new BadRequestException('全局模板的最少投入总本金或比例基准本金无效');
@@ -5249,7 +5779,8 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     }
     await this.writeConfigFlag(TradeService.CFG_GLOBAL_APPLIED, true, '全局合约模板已应用到所有用户');
     await this.writeConfigFlag(TradeService.CFG_USER_CUSTOM, false, '用户自选模板');
-    return { globalApplied: true, userCustomEnabled: false, templateId: tpl.id, name: tpl.name };
+    await this.writeConfigText(TradeService.CFG_LADDER_TEMPLATE_ID, '', '账户比例模板未应用');
+    return { globalApplied: true, userCustomEnabled: false, ladderApplied: false, templateId: tpl.id, name: tpl.name };
   }
 
   async cancelGlobalTemplate(templateId: string) {
@@ -5265,9 +5796,56 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     return { globalApplied: false, userCustomEnabled: true, templateId: tpl.id, name: tpl.name };
   }
 
+  async applyLadderTemplate(templateId: string) {
+    const tpl = await this.prisma.followTemplate.findUnique({
+      where: { id: templateId },
+      include: this.globalTemplateQuery(),
+    });
+    if (!tpl || tpl.ruleKind !== 'LADDER') throw new BadRequestException('这不是账户比例模板');
+    if (!tpl.active) throw new BadRequestException('账户比例模板已停用');
+    if (!(Number(tpl.firstOrderPct) > 0)) throw new BadRequestException('请先填写首仓比例');
+    if (!tpl.allAccounts) {
+      const live = await this.liveMiddlewareAccounts();
+      if (!live) throw new BadRequestException('无法核对中间件交易账户，请稍后再应用');
+      const gone = this.missingTemplateAccounts(tpl, live);
+      if (gone.length) {
+        throw new BadRequestException(
+          `交易账户已不存在：${gone.map((a) => a.accountName || a.accountGid).join('、')}`,
+        );
+      }
+    }
+    await this.writeConfigFlag(TradeService.CFG_GLOBAL_APPLIED, false, '全局合约模板已取消应用');
+    await this.writeConfigFlag(TradeService.CFG_USER_CUSTOM, false, '用户自选模板');
+    await this.writeConfigText(TradeService.CFG_LADDER_TEMPLATE_ID, tpl.id, '当前应用的账户比例模板');
+    return {
+      globalApplied: false,
+      userCustomEnabled: false,
+      ladderApplied: true,
+      templateId: tpl.id,
+      name: tpl.name,
+    };
+  }
+
+  async cancelLadderTemplate(templateId: string) {
+    const current = await this.readConfigText(TradeService.CFG_LADDER_TEMPLATE_ID);
+    if (!current || current !== templateId) throw new BadRequestException('这份账户比例模板尚未应用');
+    await this.writeConfigText(TradeService.CFG_LADDER_TEMPLATE_ID, '', '账户比例模板未应用');
+    return { ladderApplied: false, templateId, globalApplied: false, userCustomEnabled: false };
+  }
+
+  async clearLadderTemplateIf(templateId: string) {
+    const current = await this.readConfigText(TradeService.CFG_LADDER_TEMPLATE_ID);
+    if (current && current === templateId) {
+      await this.writeConfigText(TradeService.CFG_LADDER_TEMPLATE_ID, '', '账户比例模板未应用');
+    }
+  }
+
   async setUserCustomTemplate(enabled: boolean) {
     if (enabled && (await this.readConfigFlag(TradeService.CFG_GLOBAL_APPLIED))) {
       throw new BadRequestException('请先取消全局模板应用');
+    }
+    if (enabled && (await this.appliedLadderTemplate())) {
+      throw new BadRequestException('请先取消账户比例模板应用');
     }
     await this.writeConfigFlag(TradeService.CFG_USER_CUSTOM, enabled, '用户自选模板');
     return {
@@ -5289,6 +5867,23 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
         configuredCount: 0,
         templateMode: 'custom' as const,
         hint: '请先配置交易所 API Key',
+      };
+    }
+    const ladderTpl = await this.appliedLadderTemplate();
+    if (ladderTpl) {
+      const live = await this.liveMiddlewareAccounts();
+      const stale = this.missingTemplateAccounts(ladderTpl, live).length > 0;
+      const covered = exchanges.filter((ex) => this.templateCovers(ladderTpl, ex));
+      const ready = !stale && covered.length > 0;
+      return {
+        ready,
+        configuredCount: ready ? covered.length : 0,
+        templateMode: 'ladder' as const,
+        hint: ready
+          ? `当前使用账户比例模板「${ladderTpl.name}」`
+          : stale
+            ? '账户比例模板的交易账户已失效，请联系管理员'
+            : '账户比例模板未覆盖已绑定的交易所',
       };
     }
     const globalTpl = await this.appliedGlobalTemplate();
@@ -5350,6 +5945,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
       where: {
         active: true,
         isGlobal: false,
+        ruleKind: 'RATIO',
         ...(exchange ? this.templateScopeWhere(exchange) : {}),
       },
       include: {
@@ -5409,6 +6005,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
             where: {
               active: true,
               isGlobal: false,
+              ruleKind: 'RATIO',
               OR: [
                 { allExchanges: true },
                 { exchanges: { some: { exchange: { in: exchanges } } } },
@@ -5760,7 +6357,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
           const ready = u.status === 'ACTIVE' && !!u.followEnabled && hasKey && templateOk;
           if (readyFilter === 'ready' && !ready) continue;
           if (readyFilter === 'blocked' && ready) continue;
-          const canOpen = ready && (openMin <= 0 || pointBalance >= openMin);
+          const canOpen = ready && pointBalance > 0 && (openMin <= 0 || pointBalance >= openMin);
           const blockers: string[] = [];
           if (u.status !== 'ACTIVE') blockers.push('未审核通过');
           if (!u.followEnabled) blockers.push('未开始交易');
@@ -5771,7 +6368,9 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
           else if (staleAccounts.length) blockers.push('模板账户已失效');
           else if (!(maxPrincipal != null && maxPrincipal > 0)) blockers.push('模板基准本金无效');
           else if (!(minInvest != null && minInvest > 0)) blockers.push('模板最少投入总本金无效');
-          if (ready && !canOpen) blockers.push(`点卡不足开仓(需≥${openMin})`);
+          if (ready && !canOpen) {
+            blockers.push(pointBalance <= 0 ? '点卡不足开仓(须大于 0)' : `点卡不足开仓(需≥${openMin})`);
+          }
           items.push({
             userId: u.id,
             userNo: u.userNo,
@@ -5835,7 +6434,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
         const ready = u.status === 'ACTIVE' && !!u.followEnabled && hasKey && templateOk;
         if (readyFilter === 'ready' && !ready) continue;
         if (readyFilter === 'blocked' && ready) continue;
-        const canOpen = ready && (openMin <= 0 || pointBalance >= openMin);
+        const canOpen = ready && pointBalance > 0 && (openMin <= 0 || pointBalance >= openMin);
         const blockers: string[] = [];
         if (u.status !== 'ACTIVE') blockers.push('未审核通过');
         if (!u.followEnabled) blockers.push('未开始交易');
@@ -5846,7 +6445,9 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
         else if (staleAccounts.length) blockers.push('模板账户已失效');
         else if (!(maxPrincipal != null && maxPrincipal > 0)) blockers.push('模板基准本金无效');
         else if (!(minInvest != null && minInvest > 0)) blockers.push('模板最少投入总本金无效');
-        if (ready && !canOpen) blockers.push(`点卡不足开仓(需≥${openMin})`);
+        if (ready && !canOpen) {
+          blockers.push(pointBalance <= 0 ? '点卡不足开仓(须大于 0)' : `点卡不足开仓(需≥${openMin})`);
+        }
 
         items.push({
           userId: u.id,
@@ -5901,6 +6502,50 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     const signalAccountGid = opts?.accountGid?.trim() || '';
     const scope = this.templateScopeWhere(exchange, signalAccountGid);
     const liveAccounts = await this.liveMiddlewareAccounts();
+    const ladderTpl = await this.appliedLadderTemplate();
+    if (ladderTpl) {
+      if (
+        !this.templateCovers(ladderTpl, exchange, signalAccountGid) ||
+        this.missingTemplateAccounts(ladderTpl, liveAccounts).length > 0
+      ) {
+        return [];
+      }
+      const users = await this.prisma.user.findMany({
+        where: {
+          status: 'ACTIVE',
+          followEnabled: true,
+          isPlatform: false,
+          exchangeKeys: { some: { exchange, active: true } },
+        },
+        select: {
+          id: true,
+          email: true,
+          exchangeKeys: {
+            where: { exchange, active: true },
+            select: { exchange: true, label: true },
+          },
+        },
+      });
+      const addMultipliers = (ladderTpl.addRules || [])
+        .slice()
+        .sort((a, b) => a.sort - b.sort)
+        .map((r) => Number(r.multiplier))
+        .filter((n) => Number.isFinite(n) && n >= 0);
+      return users.map((u) => ({
+        id: u.id,
+        email: u.email,
+        exchangeKeys: u.exchangeKeys,
+        templateId: ladderTpl.id,
+        templateName: ladderTpl.name,
+        templateAccountGid: signalAccountGid,
+        investAmount: 0,
+        maxPrincipal: 0,
+        unitAmount: Number(ladderTpl.unitAmount),
+        openRatio: 0,
+        firstOrderPct: Number(ladderTpl.firstOrderPct) || 0,
+        addMultipliers,
+      }));
+    }
     const globalTpl = await this.appliedGlobalTemplate();
     if (globalTpl) {
       if (
@@ -5931,6 +6576,12 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
       const maxPrincipal = Number(globalTpl.maxPrincipal);
       const unitAmount = Number(globalTpl.unitAmount);
       const ratio = this.templateOpenRatio(globalTpl) ?? 0;
+      const firstOrderPct = Number(globalTpl.firstOrderPct) || 0;
+      const addMultipliers = (globalTpl.addRules || [])
+        .slice()
+        .sort((a, b) => a.sort - b.sort)
+        .map((r) => Number(r.multiplier))
+        .filter((n) => n > 0);
       return users.map((u) => ({
         id: u.id,
         email: u.email,
@@ -5942,6 +6593,8 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
         maxPrincipal,
         unitAmount,
         openRatio: ratio,
+        firstOrderPct,
+        addMultipliers,
       }));
     }
     const users = await this.prisma.user.findMany({
@@ -6014,6 +6667,8 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
           unitAmount,
           /** 开仓数量比例 = 模板最少投入总本金 / 基准本金 */
           openRatio: ratio,
+          firstOrderPct: 0,
+          addMultipliers: [] as number[],
         };
       })
       .filter((u) => !!u.templateId);
@@ -6655,9 +7310,10 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
         },
       });
       try {
+        // 正利润按每单抽成直接扣点卡，记入平仓消耗点卡，不再等结算。
         await this.commission.settleProfit(rec.id);
       } catch (e: any) {
-        this.logger.warn(`利润 ${rec.id} 佣金结算失败(稍后可手动结算): ${e?.message || e}`);
+        this.logger.warn(`利润 ${rec.id} 扣点卡失败: ${e?.message || e}`);
       }
     } catch (e: any) {
       this.logger.debug(`利润切片跳过: ${e?.message || e}`);
@@ -6752,7 +7408,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     return { recorded: r.recorded, profit: r.profit, reason: r.reason };
   }
 
-  /** 管理端手动录入平仓利润 (联调/补录), 入库后自动结算佣金 */
+  /** 管理端手动录入平仓利润。正利润按每单抽成直接扣点卡。 */
   async recordProfitManual(dto: {
     userId: string;
     exchange: Exchange;
@@ -7001,7 +7657,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
       (Number.isFinite(pointBalance) ? pointBalance : 0) +
       (Number.isFinite(stats.totalNum) ? stats.totalNum : 0) +
       (Number.isFinite(stats.commissionNum) ? stats.commissionNum : 0);
-    const pointEnough = pointBalance >= openMin;
+    const pointEnough = pointBalance > 0 && pointBalance >= openMin;
 
     return {
       user: {

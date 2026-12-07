@@ -59,6 +59,8 @@ export class FollowerWorker implements OnModuleInit, OnModuleDestroy {
   private cancelTimer: ReturnType<typeof setInterval> | null = null;
   private reconcileTimer: ReturnType<typeof setInterval> | null = null;
   private abnormalReconcileTimer: ReturnType<typeof setInterval> | null = null;
+  private marginTimer: ReturnType<typeof setInterval> | null = null;
+  private marginRunning = false;
   private pollMs = 500;
   /** 同一原因限频，避免 200ms 轮询刷满日志 */
   private gateLogAt = new Map<string, number>();
@@ -128,10 +130,11 @@ export class FollowerWorker implements OnModuleInit, OnModuleDestroy {
     this.startCancelTimer();
     this.startReconcileTimer();
     this.startAbnormalReconcileTimer();
+    this.startMarginTimer();
     this.logger.log(
       `FollowerWorker 已启动: 轮询=${this.pollMs}ms, 信号超时=${await this.getSignalTimeoutMs()}ms, ` +
         `挂单过期=${await this.getOrderExpireSec()}s, 仓位对账=${this.getReconcileMs()}ms, ` +
-        `异常仓重试=${this.getAbnormalReconcileMs()}ms`,
+        `异常仓重试=${this.getAbnormalReconcileMs()}ms, 余额预热=${Math.max(10_000, Number(process.env.LADDER_MARGIN_WARM_MS || 20_000))}ms`,
     );
   }
 
@@ -148,6 +151,10 @@ export class FollowerWorker implements OnModuleInit, OnModuleDestroy {
     if (this.abnormalReconcileTimer) {
       clearInterval(this.abnormalReconcileTimer);
       this.abnormalReconcileTimer = null;
+    }
+    if (this.marginTimer) {
+      clearInterval(this.marginTimer);
+      this.marginTimer = null;
     }
   }
 
@@ -755,7 +762,30 @@ export class FollowerWorker implements OnModuleInit, OnModuleDestroy {
       update: { value: on ? 'true' : 'false' },
     });
     this.logger.warn(`跟单已${on ? '关闭' : '恢复'}（follow_halted=${on}）`);
+    if (!on) void this.tickLadderMargin();
     return { followHalted: on };
+  }
+
+  /** 账户比例模板的合约余额。跟单开着时每 20 秒提前查，下单只读缓存。 */
+  private startMarginTimer() {
+    if (this.marginTimer) clearInterval(this.marginTimer);
+    const ms = Math.max(10_000, Number(process.env.LADDER_MARGIN_WARM_MS || 20_000));
+    this.marginTimer = setInterval(() => void this.tickLadderMargin(), ms);
+    void this.tickLadderMargin();
+  }
+
+  private async tickLadderMargin() {
+    if (!this.enabled()) return;
+    if (this.marginRunning) return;
+    if (await this.getFollowHalted()) return;
+    this.marginRunning = true;
+    try {
+      await this.trade.warmLadderMargins();
+    } catch (e: any) {
+      this.logger.warn(`合约余额预热异常: ${e?.message || e}`);
+    } finally {
+      this.marginRunning = false;
+    }
   }
 
   private async tick() {
@@ -1435,6 +1465,43 @@ export class FollowerWorker implements OnModuleInit, OnModuleDestroy {
       : `${signal.orderGID}:${side}:${at}`;
   }
 
+  /** 这一档没填倍率：记下不补，避免同一信号反复重试，也不算下单失败。 */
+  private async writeFollowSkipped(params: {
+    signal: NormalizedSignal;
+    userId: string;
+    accountGid: string | null;
+    accountName: string | null;
+    errorMsg: string;
+  }) {
+    const { signal, userId, accountGid, accountName, errorMsg } = params;
+    const signalKey = this.followSignalKey(signal);
+    try {
+      await this.prisma.signalFollowLog.create({
+        data: {
+          orderGid: signal.orderGID,
+          signalKey,
+          userId,
+          exchange: signal.exchange,
+          status: 'CANCELLED',
+          success: false,
+          symbol: signal.symbol,
+          side: signal.orderSide,
+          orderType: signal.orderType,
+          accountType: signal.accountType,
+          accountGid: accountGid || undefined,
+          accountName: accountName || undefined,
+          coinName: signal.coinName,
+          equalCoinName: signal.equalCoinName,
+          positionSide: signal.positionSide,
+          isOpen: signal.isOpen,
+          errorMsg: errorMsg.slice(0, 2000),
+        },
+      });
+    } catch (e: any) {
+      if (e?.code !== 'P2002') this.logger.warn(`不补仓记录写入失败 ${e?.message || e}`);
+    }
+  }
+
   private async writeFollowFailed(params: {
     signal: NormalizedSignal;
     userId: string;
@@ -1540,7 +1607,7 @@ export class FollowerWorker implements OnModuleInit, OnModuleDestroy {
 
     const openMin = signal.isOpen ? await this.trade.getOpenMinPointBalance() : 0;
     let pointBal = new Map<string, number>();
-    if (signal.isOpen && openMin > 0) {
+    if (signal.isOpen) {
       const cards = await this.prisma.pointCard.findMany({
         where: { userId: { in: followers.map((u) => u.id) } },
         select: { userId: true, balance: true },
@@ -1615,16 +1682,19 @@ export class FollowerWorker implements OnModuleInit, OnModuleDestroy {
         }
       }
 
-      // 开仓点卡门槛：不足记 FAILED
-      if (signal.isOpen && openMin > 0) {
+      // 开仓点卡：小于等于 0 不能开；另设门槛时还须达到门槛。不足记 FAILED，平仓不拦。
+      if (signal.isOpen) {
         const bal = pointBal.get(u.id) ?? 0;
-        if (bal < openMin) {
+        if (!(bal > 0) || (openMin > 0 && bal < openMin)) {
           await this.writeFollowFailed({
             signal,
             userId: u.id,
             accountGid,
             accountName,
-            errorMsg: `点卡不足, 无法开仓 (当前 ${bal}, 需 ≥ ${openMin})`,
+            errorMsg:
+              bal <= 0
+                ? `点卡不足, 无法开仓 (当前 ${bal}, 点卡须大于 0)`
+                : `点卡不足, 无法开仓 (当前 ${bal}, 需 ≥ ${openMin})`,
             extra: { pointBalance: bal, openMinPointBalance: openMin },
           });
           continue;
@@ -1635,7 +1705,9 @@ export class FollowerWorker implements OnModuleInit, OnModuleDestroy {
       const ratio = Number((u as any).openRatio);
       const unitAmount = Number((u as any).unitAmount) || 0;
       const signalAmt = Number(signal.amount);
-      if (!Number.isFinite(ratio) || ratio <= 0 || !Number.isFinite(signalAmt) || signalAmt === 0) {
+      const firstOrderPct = Number((u as any).firstOrderPct) || 0;
+      const ladderOn = firstOrderPct > 0;
+      if (!ladderOn && (!Number.isFinite(ratio) || ratio <= 0 || !Number.isFinite(signalAmt) || signalAmt === 0)) {
         await this.writeFollowFailed({
           signal,
           userId: u.id,
@@ -1652,7 +1724,100 @@ export class FollowerWorker implements OnModuleInit, OnModuleDestroy {
         });
         continue;
       }
-      let followAmount = Number((signalAmt * ratio).toPrecision(12));
+      let followAmount = ladderOn ? 0 : Number((signalAmt * ratio).toPrecision(12));
+      let ladderMeta: {
+        step: number;
+        multiplier: number;
+        notional: number;
+        equity: number;
+        firstOrderPct: number;
+      } | null = null;
+      const ladderParams = {
+        userId: u.id,
+        exchange: signal.exchange,
+        accountType: signal.accountType,
+        apiCode: signal.apiCode,
+        coinName: signal.coinName,
+        equalCoinName: signal.equalCoinName,
+        positionSide: signal.positionSide,
+        price: signal.price,
+        firstOrderPct,
+        addMultipliers: Array.isArray((u as any).addMultipliers) ? (u as any).addMultipliers : [],
+      };
+      if (signal.isOpen && ladderOn) {
+        const sized = await this.trade.sizeAccountLadder(ladderParams);
+        if (!sized.ok) {
+          await this.writeFollowFailed({
+            signal,
+            userId: u.id,
+            accountGid,
+            accountName,
+            errorMsg: sized.error,
+            extra: {
+              firstOrderPct,
+              addMultipliers: (u as any).addMultipliers,
+              templateId: (u as any).templateId,
+            },
+          });
+          continue;
+        }
+        if (sized.skip) {
+          await this.writeFollowSkipped({
+            signal,
+            userId: u.id,
+            accountGid,
+            accountName,
+            errorMsg: sized.topped
+              ? '不补仓:已到顶'
+              : `不补仓:首仓金额 No.${sized.step} 未填写倍率`,
+          });
+          continue;
+        }
+        followAmount = sized.amount;
+        ladderMeta = {
+          step: sized.step,
+          multiplier: sized.multiplier,
+          notional: sized.notional,
+          equity: sized.equity,
+          firstOrderPct,
+        };
+      }
+      if (!signal.isOpen && ladderOn) {
+        const sized = await this.trade.sizeAccountLadderClose(ladderParams);
+        if (!sized.ok) {
+          await this.writeFollowFailed({
+            signal,
+            userId: u.id,
+            accountGid,
+            accountName,
+            errorMsg: sized.error,
+            extra: {
+              firstOrderPct,
+              addMultipliers: (u as any).addMultipliers,
+              templateId: (u as any).templateId,
+            },
+          });
+          continue;
+        }
+        if (sized.unwind) {
+          await this.writeFollowSkipped({
+            signal,
+            userId: u.id,
+            accountGid,
+            accountName,
+            errorMsg: `减档:首仓金额 No.${sized.step} 没有数量`,
+          });
+          continue;
+        }
+        followAmount = sized.amount;
+        ladderMeta = {
+          step: sized.step,
+          multiplier: sized.multiplier,
+          notional: sized.notional,
+          equity: sized.equity,
+          firstOrderPct,
+        };
+      }
       if (!Number.isFinite(followAmount) || followAmount === 0) {
         await this.writeFollowFailed({
           signal,
@@ -1671,14 +1836,17 @@ export class FollowerWorker implements OnModuleInit, OnModuleDestroy {
         continue;
       }
 
-      // 平仓兜底：不超过本地持仓；达到 90% 则全平，避免交易所残留碎仓
+      // 开仓倍数模板：平仓不超过本地持仓，达到 90% 则全平。
+      // 账户比例模板只平当前这一档，不因为接近满仓就把剩下的档一起平掉。
       let closeFullBoost = false;
       let closeClamped = false;
       const sizedFromSignal = followAmount;
       if (!signal.isOpen && localCloseQty > 0) {
-        const resolved = this.trade.resolveCloseAmount(followAmount, localCloseQty, 0.9);
+        const resolved = ladderOn
+          ? this.trade.resolveCloseAmount(followAmount, localCloseQty, 1)
+          : this.trade.resolveCloseAmount(followAmount, localCloseQty, 0.9);
         followAmount = resolved.amount;
-        closeFullBoost = resolved.fullClose;
+        closeFullBoost = resolved.fullClose && !ladderOn;
         closeClamped = resolved.clamped;
         if (closeFullBoost || closeClamped) {
           this.logger.log(
@@ -1711,6 +1879,7 @@ export class FollowerWorker implements OnModuleInit, OnModuleDestroy {
         maxPrincipal: (u as any).maxPrincipal,
         unitAmount,
         templateId: (u as any).templateId,
+        ...(ladderMeta || {}),
       };
 
       if (
@@ -1735,8 +1904,8 @@ export class FollowerWorker implements OnModuleInit, OnModuleDestroy {
         continue;
       }
 
-      // 开仓：名义金额低于模板单笔最小则记 FAILED（平仓仍按比例跟）
-      if (signal.isOpen && unitAmount > 0) {
+      // 开仓倍数模板：名义金额低于单笔最小则记 FAILED。账户比例模板不看这个金额。
+      if (signal.isOpen && !ladderOn && unitAmount > 0) {
         const px = Number(signal.price);
         const notional =
           Number.isFinite(px) && px > 0 ? Math.abs(followAmount * px) : Math.abs(followAmount);

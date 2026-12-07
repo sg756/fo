@@ -58,12 +58,12 @@ export function StartTradingScreen() {
       tip: check?.followConfigHint || '请先选择合约模板，选择后才能跟随合约',
     },
     {
-      ok: minPoint <= 0 || !!check?.pointEnough,
-      label: minPoint > 0 ? `开仓点卡 (需 ≥ ${minPoint})` : '开仓点卡门槛',
+      ok: pointBal > 0 && (minPoint <= 0 || !!check?.pointEnough),
+      label: minPoint > 0 ? `开仓点卡 (需 ≥ ${minPoint})` : '开仓点卡 (须大于 0)',
       tip:
         minPoint > 0
           ? `当前 ${pointBal}${check?.pointEnough ? ' · 可接开仓信号' : ' · 不足时仅跟平仓, 请充值'}`
-          : `当前 ${pointBal} · 未设置最低门槛`,
+          : `当前 ${pointBal}${pointBal > 0 ? ' · 可接开仓信号' : ' · 点卡须大于 0，不足时仅跟平仓'}`,
     },
   ];
   const ready = !!check?.canStart;
@@ -84,10 +84,11 @@ export function StartTradingScreen() {
         notify('已停止', '已关闭自动合约，后台将不再为你合约');
       } else {
         await TradeApi.start();
-        const tip =
-          minPoint > 0 && !check?.pointEnough
+        const tip = !check?.pointEnough
+          ? minPoint > 0
             ? `已开启自动合约。当前点卡 ${pointBal} 低于开仓门槛 ${minPoint}，暂不会跟开仓信号，平仓信号仍会跟；充值达标后自动可接开仓。`
-            : '已开启自动合约。后台采集信号后将为你自动开/平仓。';
+            : `已开启自动合约。当前点卡 ${pointBal} 不大于 0，暂不会跟开仓信号，平仓信号仍会跟；充值后可接开仓。`
+          : '已开启自动合约。后台采集信号后将为你自动开/平仓。';
         notify('已开启', tip);
       }
       await load();

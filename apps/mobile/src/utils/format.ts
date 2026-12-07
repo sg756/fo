@@ -131,17 +131,23 @@ export function fmtDateTimeOrDash(iso: string | number | Date | null | undefined
 const POINT_TX_LABELS: Record<string, string> = {
   RECHARGE: '充值',
   COMMISSION: '佣金入账',
-  SHARE_DEDUCT: '分润扣减',
+  SHARE_DEDUCT: '平仓抽成',
   WITHDRAW: '提现',
   WITHDRAW_REFUND: '提现退回',
   TRADE_PNL: '平仓获利入账',
   ADJUST: '人工调整',
+  COMMISSION_TRANSFER: '划拨',
 };
+
+/** 不再产生新流水，筛选里不提供；旧记录在全部里仍显示中文名 */
+const POINT_TX_FILTER_HIDDEN = new Set(['TRADE_PNL']);
 
 /** 筛选用：全部 + 各流水类型 */
 export const POINT_TX_FILTERS: { value: string; label: string }[] = [
   { value: '', label: '全部' },
-  ...Object.entries(POINT_TX_LABELS).map(([value, label]) => ({ value, label })),
+  ...Object.entries(POINT_TX_LABELS)
+    .filter(([value]) => !POINT_TX_FILTER_HIDDEN.has(value))
+    .map(([value, label]) => ({ value, label })),
 ];
 
 export function pointTxLabel(type: string): string {
@@ -159,7 +165,6 @@ export function pointTxRemark(type: string, remark?: string | null): string | nu
     .trim()
     .toUpperCase()
     .replace(/-/g, '_');
-  if (key === 'SHARE_DEDUCT') return null;
   const r = String(remark || '').trim();
   return r || null;
 }

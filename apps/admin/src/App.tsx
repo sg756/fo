@@ -39,6 +39,7 @@ import { PositionsComparePage } from './pages/PositionsComparePage';
 import { FollowersPage } from './pages/FollowersPage';
 import { PointCardPage } from './pages/PointCardPage';
 import { RechargesPage } from './pages/RechargesPage';
+import { RechargeFeesPage } from './pages/RechargeFeesPage';
 import { CommissionPage } from './pages/CommissionPage';
 import { CommissionRecordsPage } from './pages/CommissionRecordsPage';
 import { ReconcilePage } from './pages/ReconcilePage';
@@ -515,6 +516,10 @@ export default function App() {
           />
           <Route path="pointcard" element={<MenuRoute menu="pointcard" element={<PointCardPage />} />} />
           <Route path="recharges" element={<MenuRoute menu="recharges" element={<RechargesPage />} />} />
+          <Route
+            path="recharge-fees"
+            element={<MenuRoute menu="recharge_fees" element={<RechargeFeesPage />} />}
+          />
           <Route
             path="commission"
             element={<MenuRoute menu="commission" element={<CommissionPage />} />}

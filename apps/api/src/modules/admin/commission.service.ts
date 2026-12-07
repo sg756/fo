@@ -12,11 +12,11 @@ export class CommissionService {
       rule = await this.prisma.commissionRule.create({
         data: {
           name: 'default',
-          // 默认：每单抽 10%，抽成池内 直推25% / 间推50% / 平台25%
+          // 默认：每单抽 10% 归平台。充值分润只给直推 25% / 间推 50%，不给平台。
           extractRate: 0.1,
           l1Rate: 0.25,
           l2Rate: 0.5,
-          platformRate: 0.25,
+          platformRate: 0,
           active: true,
         },
       });
@@ -34,17 +34,19 @@ export class CommissionService {
     extractRate: number;
     l1Rate: number;
     l2Rate: number;
-    platformRate: number;
+    platformRate?: number;
     active?: boolean;
     updatedById?: string;
   }) {
     const extractRate = Number(data.extractRate);
     if (!Number.isFinite(extractRate) || extractRate < 0 || extractRate > 1) {
-      throw new BadRequestException('每单抽成比例须在 0～100%');
+      throw new BadRequestException('平仓扣除点卡比例须在 0～100%');
     }
-    if (data.l1Rate + data.l2Rate + data.platformRate > 1 + 1e-9) {
-      throw new BadRequestException('抽成池内三级比例之和不能超过 100%');
+    if (data.l1Rate + data.l2Rate > 1 + 1e-9) {
+      throw new BadRequestException('直推与间推比例之和不能超过 100%');
     }
+    // 充值分润不再分给平台，保存时固定写成 0。
+    const platformRate = 0;
     const makeActive = data.active !== false;
 
     if (makeActive) {
@@ -62,7 +64,7 @@ export class CommissionService {
           extractRate,
           l1Rate: data.l1Rate,
           l2Rate: data.l2Rate,
-          platformRate: data.platformRate,
+          platformRate,
           active: makeActive,
           updatedById: data.updatedById,
         },
@@ -75,7 +77,7 @@ export class CommissionService {
         extractRate,
         l1Rate: data.l1Rate,
         l2Rate: data.l2Rate,
-        platformRate: data.platformRate,
+        platformRate,
         active: makeActive,
         updatedById: data.updatedById,
       },
@@ -173,6 +175,19 @@ export class CommissionService {
               closedAt: true,
             },
           },
+          rechargeFee: {
+            select: {
+              id: true,
+              rechargeOrderId: true,
+              chain: true,
+              tokenSymbol: true,
+              grossAmount: true,
+              feeRate: true,
+              feeAmount: true,
+              creditedAmount: true,
+              createdAt: true,
+            },
+          },
         },
       }),
       this.prisma.commissionRecord.count({ where }),
@@ -222,9 +237,59 @@ export class CommissionService {
         earner: { select: { id: true, email: true, nickname: true, userNo: true } },
         fromUser: { select: { id: true, email: true, nickname: true, userNo: true } },
         profit: true,
+        rechargeFee: {
+          include: {
+            rechargeOrder: {
+              select: {
+                id: true,
+                txHash: true,
+                status: true,
+                amount: true,
+                chain: true,
+                tokenSymbol: true,
+                createdAt: true,
+                wallet: { select: { address: true } },
+              },
+            },
+          },
+        },
       },
     });
     if (!rec) throw new BadRequestException('佣金记录不存在');
+
+    if (!rec.profit) {
+      return {
+        commission: {
+          id: rec.id,
+          level: rec.level,
+          rate: String(rec.rate),
+          amount: String(rec.amount),
+          createdAt: rec.createdAt,
+          earner: rec.earner,
+          fromUser: rec.fromUser,
+        },
+        profit: null,
+        rechargeFee: rec.rechargeFee
+          ? {
+              id: rec.rechargeFee.id,
+              rechargeOrderId: rec.rechargeFee.rechargeOrderId,
+              chain: rec.rechargeFee.chain,
+              tokenSymbol: rec.rechargeFee.tokenSymbol,
+              grossAmount: String(rec.rechargeFee.grossAmount),
+              feeRate: String(rec.rechargeFee.feeRate),
+              feeAmount: String(rec.rechargeFee.feeAmount),
+              creditedAmount: String(rec.rechargeFee.creditedAmount),
+              createdAt: rec.rechargeFee.createdAt,
+              txHash: rec.rechargeFee.rechargeOrder?.txHash ?? null,
+              orderStatus: rec.rechargeFee.rechargeOrder?.status ?? null,
+              address: rec.rechargeFee.rechargeOrder?.wallet?.address ?? null,
+            }
+          : null,
+        closeLog: null,
+        openLots: [],
+        traceHint: rec.rechargeFee ? null : '这笔佣金没有关联的平仓利润或充值手续费',
+      };
+    }
 
     const closeLog = await this.resolveCloseFollowLog(rec.profit);
     const openLots = await this.resolveMatchedOpenLots(rec.profit, closeLog);
@@ -252,6 +317,7 @@ export class CommissionService {
         settled: rec.profit.settled,
         createdAt: rec.profit.createdAt,
       },
+      rechargeFee: null,
       closeLog: closeLog ? this.formatFollowLogBrief(closeLog) : null,
       openLots: openLots.map((o) => this.formatFollowLogBrief(o)),
       traceHint: closeLog
@@ -490,322 +556,177 @@ export class CommissionService {
     return map;
   }
 
-  /** 点卡/佣金入账 (正数)。COMMISSION 入可提佣金余额，其它入跟单点卡。 */
-  private async creditPoint(
-    tx: Prisma.TransactionClient,
-    userId: string,
-    amount: Prisma.Decimal,
-    type: 'COMMISSION' | 'TRADE_PNL' | 'ADJUST' | 'RECHARGE' | 'WITHDRAW_REFUND',
-    refType: string,
-    refId: string,
-    remark: string,
-  ) {
-    if (amount.lte(0)) return;
-    const card =
-      (await tx.pointCard.findUnique({ where: { userId } })) ??
-      (await tx.pointCard.create({ data: { userId } }));
-
-    if (type === 'COMMISSION') {
-      const commissionBalance = new Prisma.Decimal(card.commissionBalance).add(amount);
-      let earned = new Prisma.Decimal(card.commissionEarned ?? 0);
-      if (earned.lte(0)) {
-        const rows = await tx.withdrawRequest.groupBy({
-          by: ['status'],
-          where: {
-            userId,
-            status: { in: ['PENDING', 'APPROVED', 'SETTLED', 'RELEASED'] },
-          },
-          _sum: { amount: true, fee: true },
-        });
-        const withdrawn = rows.reduce(
-          (n, row) => n + Number(row._sum.amount ?? 0) + Number(row._sum.fee ?? 0),
-          0,
-        );
-        earned = new Prisma.Decimal(card.commissionBalance).add(withdrawn);
-      }
-      const commissionEarned = earned.add(amount);
-      await tx.pointCard.update({
-        where: { userId },
-        data: { commissionBalance, commissionEarned },
-      });
-      await tx.pointCardTx.create({
-        data: {
-          userId,
-          type,
-          amount,
-          balanceAfter: commissionBalance,
-          refType,
-          refId,
-          remark,
-        },
-      });
-      return;
-    }
-
-    const balanceAfter = new Prisma.Decimal(card.balance).add(amount);
-    await tx.pointCard.update({ where: { userId }, data: { balance: balanceAfter } });
-    await tx.pointCardTx.create({
-      data: {
-        userId,
-        type,
-        amount,
-        balanceAfter,
-        refType,
-        refId,
-        remark,
-      },
-    });
-  }
-
   /**
-   * 点卡扣减 (amount 为正数表示扣多少; 流水记负数)。
-   * 分润扣减允许余额为负: 盈利在交易所账户, 无法提前预知金额, 可能大于当前点卡。
+   * 点卡扣减。平仓抽成允许扣成负数：盈利在交易所，点卡可能不够。
    */
-  private async debitPoint(
+  private async debitPointCard(
     tx: Prisma.TransactionClient,
     userId: string,
     amount: Prisma.Decimal,
-    type: 'SHARE_DEDUCT' | 'WITHDRAW' | 'ADJUST',
-    refType: string,
     refId: string,
     remark: string,
-    opts?: { allowNegative?: boolean },
   ) {
     if (amount.lte(0)) return;
     const card =
       (await tx.pointCard.findUnique({ where: { userId } })) ??
       (await tx.pointCard.create({ data: { userId } }));
     const balanceAfter = new Prisma.Decimal(card.balance).sub(amount);
-    if (!opts?.allowNegative && balanceAfter.lt(0)) {
-      throw new BadRequestException(
-        `点卡余额不足, 无法扣除 ${amount.toString()} (当前 ${card.balance.toString()})`,
-      );
-    }
     await tx.pointCard.update({ where: { userId }, data: { balance: balanceAfter } });
     await tx.pointCardTx.create({
       data: {
         userId,
-        type,
-        amount: amount.neg(), // 流水: 负出
+        type: 'SHARE_DEDUCT',
+        amount: amount.neg(),
         balanceAfter,
-        refType,
+        refType: 'ProfitRecord',
         refId,
         remark,
       },
     });
   }
 
-  /** 平台佣金归集账户（users.isPlatform=true，不是管理员） */
-  async getPlatformUserId(): Promise<string | null> {
-    const platform = await this.prisma.user.findFirst({
-      where: { isPlatform: true },
-      orderBy: { createdAt: 'asc' },
-      select: { id: true },
-    });
-    return platform?.id ?? null;
-  }
-
-  /**
-   * 沿 parent 链取分润上级: 直推(上1级) / 间推(上2级)
-   * 邀请关系可无限级, 分润只返两级 + 平台
-   */
-  private async resolveUplineChain(
+  /** 抽成整笔记入平台账户的可提佣金。 */
+  private async creditPlatformTake(
     tx: Prisma.TransactionClient,
-    userId: string,
-  ): Promise<{ up1: string | null; up2: string | null }> {
-    const me = await tx.user.findUnique({
-      where: { id: userId },
-      select: { parentId: true },
+    platformUserId: string,
+    fromUserId: string,
+    profitId: string,
+    amount: Prisma.Decimal,
+    extractRate: Prisma.Decimal,
+  ) {
+    if (amount.lte(0) || platformUserId === fromUserId) return;
+    const rec = await tx.commissionRecord.create({
+      data: {
+        earnerId: platformUserId,
+        fromUserId,
+        profitId,
+        level: 'PLATFORM',
+        rate: extractRate,
+        amount,
+      },
     });
-    if (!me?.parentId || me.parentId === userId) return { up1: null, up2: null };
-
-    const p1 = await tx.user.findUnique({
-      where: { id: me.parentId },
-      select: { id: true, parentId: true },
+    const card =
+      (await tx.pointCard.findUnique({ where: { userId: platformUserId } })) ??
+      (await tx.pointCard.create({ data: { userId: platformUserId } }));
+    const commissionBalance = new Prisma.Decimal(card.commissionBalance).add(amount);
+    let earned = new Prisma.Decimal(card.commissionEarned ?? 0);
+    if (earned.lte(0)) {
+      const rows = await tx.withdrawRequest.groupBy({
+        by: ['status'],
+        where: {
+          userId: platformUserId,
+          status: { in: ['PENDING', 'APPROVED', 'SETTLED', 'RELEASED'] },
+        },
+        _sum: { amount: true, fee: true },
+      });
+      const withdrawn = rows.reduce(
+        (n, row) => n + Number(row._sum.amount ?? 0) + Number(row._sum.fee ?? 0),
+        0,
+      );
+      earned = new Prisma.Decimal(card.commissionBalance).add(withdrawn);
+    }
+    const commissionEarned = earned.add(amount);
+    await tx.pointCard.update({
+      where: { userId: platformUserId },
+      data: { commissionBalance, commissionEarned },
     });
-    if (!p1) return { up1: null, up2: null };
-
-    const up1 = p1.id;
-    let up2: string | null = p1.parentId && p1.parentId !== userId && p1.parentId !== up1 ? p1.parentId : null;
-    return { up1, up2 };
+    await tx.pointCardTx.create({
+      data: {
+        userId: platformUserId,
+        type: 'COMMISSION',
+        amount,
+        balanceAfter: commissionBalance,
+        refType: 'CommissionRecord',
+        refId: rec.id,
+        remark: '平仓抽成归平台',
+      },
+    });
   }
 
   /**
-   * 单条平仓利润结算 (幂等: settled=true 直接跳过)
-   *
-   * 说明: 实际盈利在用户交易所账户, 平台点卡不入账获利。
-   * 新模型:
-   * 1. 按 extractRate 从正利润抽出「抽成池」；点卡只扣抽成池，余下利润归用户
-   * 2. 抽成池内按 直推 / 间推 / 平台 分配（比例相对抽成池）；缺档或未分配部分归平台
+   * 平仓正利润按每单抽成扣用户点卡，扣下的金额整笔归平台，不再分给直推、间推。
+   * 充值分润仍在入账时另做一次。
    */
-  private async settleOneRecord(
-    p: {
-      id: string;
-      userId: string;
-      profit: Prisma.Decimal | any;
-    },
-    rule: { extractRate?: any; l1Rate: any; l2Rate: any; platformRate: any },
+  private async settleOneCloseProfit(
+    p: { id: string; userId: string; profit: Prisma.Decimal | number | string },
+    rule: { extractRate?: Prisma.Decimal | number | string | null },
     platformUserId: string | null,
   ) {
     await this.prisma.$transaction(async (tx) => {
       const fresh = await tx.profitRecord.findUnique({ where: { id: p.id } });
       if (!fresh || fresh.settled) return;
 
-      const profit = new Prisma.Decimal(p.profit);
-      if (profit.lte(0)) {
-        await tx.profitRecord.update({ where: { id: p.id }, data: { settled: true } });
-        return;
-      }
-
-      const extractRate = Math.min(1, Math.max(0, Number(rule.extractRate) || 0));
-      const l1Rate = Number(rule.l1Rate) || 0; // 直推（相对抽成池）
-      const l2Rate = Number(rule.l2Rate) || 0; // 间推
-      const platformRate = Number(rule.platformRate) || 0;
-      if (extractRate <= 0) {
-        await tx.profitRecord.update({ where: { id: p.id }, data: { settled: true } });
-        return;
-      }
-
-      const { up1, up2 } = await this.resolveUplineChain(tx, p.userId);
-
-      // 1) 抽成池 = 利润 × 每单抽成%；点卡只扣池内金额
-      const pool = profit.mul(extractRate);
-      await this.debitPoint(
-        tx,
-        p.userId,
-        pool,
-        'SHARE_DEDUCT',
-        'ProfitRecord',
-        p.id,
-        '分润扣减',
-        { allowNegative: true },
+      const profit = new Prisma.Decimal(fresh.profit);
+      const extractRate = Prisma.Decimal.min(
+        new Prisma.Decimal(1),
+        Prisma.Decimal.max(new Prisma.Decimal(0), new Prisma.Decimal(rule.extractRate ?? 0)),
       );
-
-      // 2) 抽成池内级差分配: 直推 / 间推 / 平台
-      type Share = {
-        earnerId: string;
-        level: 'DIRECT' | 'INDIRECT' | 'PLATFORM';
-        rate: number;
-        amount: Prisma.Decimal;
-      };
-      const shares: Share[] = [];
-      let platformAmount = pool.mul(platformRate);
-      let allocated = platformAmount;
-
-      if (l1Rate > 0) {
-        const amt = pool.mul(l1Rate);
-        if (up1 && up1 !== p.userId) {
-          shares.push({ earnerId: up1, level: 'DIRECT', rate: l1Rate, amount: amt });
-          allocated = allocated.add(amt);
-        } else {
-          platformAmount = platformAmount.add(amt);
-          allocated = allocated.add(amt);
-        }
-      }
-      if (l2Rate > 0) {
-        const amt = pool.mul(l2Rate);
-        if (up2 && up2 !== p.userId && up2 !== up1) {
-          shares.push({ earnerId: up2, level: 'INDIRECT', rate: l2Rate, amount: amt });
-          allocated = allocated.add(amt);
-        } else {
-          platformAmount = platformAmount.add(amt);
-          allocated = allocated.add(amt);
-        }
-      }
-      // 抽成池内未分配部分归平台，保证扣额 = 佣金合计
-      const leftover = pool.sub(allocated);
-      if (leftover.gt(0)) {
-        platformAmount = platformAmount.add(leftover);
+      if (profit.lte(0) || extractRate.lte(0)) {
+        await tx.profitRecord.update({ where: { id: p.id }, data: { settled: true } });
+        return;
       }
 
-      if (platformAmount.gt(0) && platformUserId && platformUserId !== p.userId) {
-        const platRate = Number(platformAmount.div(pool).toFixed(6));
-        shares.push({
-          earnerId: platformUserId,
-          level: 'PLATFORM',
-          rate: platRate,
-          amount: platformAmount,
-        });
+      const pool = profit.mul(extractRate).toDecimalPlaces(10, Prisma.Decimal.ROUND_HALF_UP);
+      if (pool.lte(0)) {
+        await tx.profitRecord.update({ where: { id: p.id }, data: { settled: true } });
+        return;
       }
 
-      const levelLabel: Record<string, string> = {
-        DIRECT: '直推',
-        INDIRECT: '间推',
-        PLATFORM: '平台',
-      };
-
-      for (const s of shares) {
-        if (s.amount.lte(0) || !s.earnerId) continue;
-        const rec = await tx.commissionRecord.create({
-          data: {
-            earnerId: s.earnerId,
-            fromUserId: p.userId,
-            profitId: p.id,
-            level: s.level,
-            rate: s.rate,
-            amount: s.amount,
-          },
-        });
-        await this.creditPoint(
-          tx,
-          s.earnerId,
-          s.amount,
-          'COMMISSION',
-          'CommissionRecord',
-          rec.id,
-          `佣金分成(${levelLabel[s.level] || s.level})`,
-        );
+      const pct = extractRate.mul(100).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+      await this.debitPointCard(tx, fresh.userId, pool, fresh.id, `平仓抽成 ${pct.toString()}%`);
+      if (platformUserId) {
+        await this.creditPlatformTake(tx, platformUserId, fresh.userId, fresh.id, pool, extractRate);
       }
-
-      await tx.profitRecord.update({ where: { id: p.id }, data: { settled: true } });
+      await tx.profitRecord.update({ where: { id: fresh.id }, data: { settled: true } });
     });
   }
 
-  /**
-   * 结算未结算的平仓利润 -> 按比例扣用户点卡(可负) -> 三级佣金
-   */
+  /** 补扣尚未记入平仓消耗点卡的利润。平仓入库时已直接扣，这里只处理漏掉的。 */
   async settle(platformUserId?: string) {
     const rule = await this.getActiveRule();
     const platform = platformUserId ?? (await this.getPlatformUserId());
     const profits = await this.prisma.profitRecord.findMany({
-      where: { settled: false, profit: { gt: 0 } },
+      where: { settled: false },
       take: 500,
     });
-
-    let processed = 0;
     for (const p of profits) {
-      await this.settleOneRecord(p as any, rule, platform);
-      processed++;
+      await this.settleOneCloseProfit(p, rule, platform);
     }
-
-    return { processed };
+    return {
+      processed: profits.length,
+      commission: false,
+      note: 'close_profit_extract_to_platform',
+    };
   }
 
-  /** 结算单条平仓利润 (利润入库后即时触发) */
+  /** 平仓利润入库后立刻扣点卡。正利润按每单抽成记入平仓消耗点卡，不再分给上级。 */
   async settleProfit(profitId: string) {
     const p = await this.prisma.profitRecord.findUnique({ where: { id: profitId } });
     if (!p) throw new BadRequestException('利润记录不存在');
     if (p.settled) return { settled: true, skipped: true };
-    if (Number(p.profit) <= 0) {
-      await this.prisma.profitRecord.update({ where: { id: profitId }, data: { settled: true } });
-      return { settled: true, commission: false, userNet: 0 };
-    }
     const rule = await this.getActiveRule();
     const platform = await this.getPlatformUserId();
-    await this.settleOneRecord(p, rule, platform);
-
+    await this.settleOneCloseProfit(p, rule, platform);
     const extractRate = Math.min(1, Math.max(0, Number(rule.extractRate) || 0));
     const profit = Number(p.profit);
+    const deduct = profit > 0 ? profit * extractRate : 0;
     return {
       settled: true,
-      commission: extractRate > 0,
+      commission: false,
       profit,
       extractRate,
-      deductRate: extractRate,
-      deductAmount: profit * extractRate,
-      // 盈利留在交易所账户, 点卡只扣抽成池、不增加
-      note: 'profit_stays_on_exchange',
+      deductAmount: deduct,
+      note: 'close_profit_extract_to_platform',
     };
+  }
+
+  private async getPlatformUserId(): Promise<string | null> {
+    const platform = await this.prisma.user.findFirst({
+      where: { isPlatform: true },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true },
+    });
+    return platform?.id ?? null;
   }
 
   /** 解析日界 [start, end) 本地日历日 */

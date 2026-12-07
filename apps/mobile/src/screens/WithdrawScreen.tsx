@@ -20,6 +20,25 @@ import { appAlert, confirm, notify } from '../utils/notify';
 
 const CHAINS = [{ label: 'USDT · Arbitrum', chain: 'ARB' }];
 
+function roundHalfUp(n: number, dp = 10) {
+  const p = 10 ** dp;
+  return Math.round(n * p) / p;
+}
+
+function quoteWithdraw(gross: number, rate: number) {
+  const safeRate = Math.min(1, Math.max(0, Number.isFinite(rate) ? rate : 0));
+  let fee = roundHalfUp(gross * safeRate);
+  if (fee > gross) fee = gross;
+  if (fee < 0) fee = 0;
+  return { fee, net: roundHalfUp(gross - fee) };
+}
+
+function feePctLabel(rate: number) {
+  const n = rate * 100;
+  if (!Number.isFinite(n)) return '0%';
+  return `${n.toFixed(4).replace(/\.?0+$/, '')}%`;
+}
+
 export function WithdrawScreen() {
   const { theme } = useTheme();
   const navigation = useNavigation();
@@ -39,6 +58,7 @@ export function WithdrawScreen() {
   const [draftLabel, setDraftLabel] = useState('');
   const [savingAddr, setSavingAddr] = useState(false);
   const [minWithdraw, setMinWithdraw] = useState(0);
+  const [feeRate, setFeeRate] = useState(0.05);
 
   const load = useCallback(async () => {
     try {
@@ -47,6 +67,8 @@ export function WithdrawScreen() {
       setFrozen(c.commissionFrozen ?? '0');
       setAddr(a);
       setMinWithdraw(Number(a.minWithdrawAmount ?? 0) || 0);
+      const rate = Number(a.feeRate);
+      setFeeRate(Number.isFinite(rate) && rate >= 0 ? rate : 0.05);
       if (!a.configured) setShowSetup(true);
     } catch {
       // ignore
@@ -130,9 +152,14 @@ export function WithdrawScreen() {
       notify('提示', '可提佣金不足');
       return;
     }
+    const quote = quoteWithdraw(amt, feeRate);
+    if (quote.net <= 0) {
+      notify('提示', '扣除手续费后实际到账必须大于 0');
+      return;
+    }
     confirm(
       '确认提现',
-      `将锁定 ${amt} USDT 至审核完成。\n收款地址：\n${addr.address}\n网络：${addr.chain}\n\n请再次确认地址无误。`,
+      `提现数量 ${fmtAmount(amt, 8)} USDT\n手续费 ${fmtAmount(quote.fee, 8)} USDT（${feePctLabel(feeRate)}）\n实际到账 ${fmtAmount(quote.net, 8)} USDT\n\n将锁定提现数量至审核完成。\n收款地址：\n${addr.address}\n网络：${addr.chain}\n\n请再次确认地址无误。`,
       {
         confirmText: '提交申请',
         onConfirm: async () => {
@@ -156,6 +183,8 @@ export function WithdrawScreen() {
   };
 
   const chainLabel = CHAINS.find((c) => c.chain === (addr?.chain || draftChain))?.label || addr?.chain;
+  const typed = Number(amount);
+  const quote = quoteWithdraw(Number.isFinite(typed) && typed > 0 ? typed : 0, feeRate);
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -225,6 +254,17 @@ export function WithdrawScreen() {
             最低提现金额 {fmtAmount(minWithdraw)} USDT
           </Text>
         ) : null}
+
+        <View style={[styles.quote, { backgroundColor: theme.card, borderColor: theme.border }]}>
+          <View style={styles.quoteRow}>
+            <Text style={{ color: theme.textSecondary }}>手续费（{feePctLabel(feeRate)}）</Text>
+            <Text style={{ color: theme.text, fontWeight: '700' }}>{fmtAmount(quote.fee, 8)} USDT</Text>
+          </View>
+          <View style={[styles.quoteRow, { marginTop: 10 }]}>
+            <Text style={{ color: theme.textSecondary }}>实际到账</Text>
+            <Text style={{ color: theme.success, fontWeight: '800' }}>{fmtAmount(quote.net, 8)} USDT</Text>
+          </View>
+        </View>
 
         <Text style={{ color: theme.danger, fontSize: 12, marginVertical: 14, lineHeight: 18 }}>
           重要：请确保收款地址与网络正确。地址错误将导致资产丢失且无法追回。提交后金额立即锁定，经管理员审核并打款后状态变为已结算。
@@ -325,6 +365,8 @@ const styles = StyleSheet.create({
   amountRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 0, paddingRight: 10 },
   amountInput: { flex: 1, paddingVertical: 12, paddingRight: 8 },
   allBtn: { paddingHorizontal: 6, paddingVertical: 10 },
+  quote: { borderRadius: 12, borderWidth: 1, padding: 14, marginTop: 12 },
+  quoteRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   loadingBtn: { borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
   modalMask: {
     flex: 1,

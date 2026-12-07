@@ -41,7 +41,7 @@
    curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/gost/install-gost-centos9.sh | sudo bash -s -- --user='你的账号' --pass='你的密码'
 
    手机 APK（在已经打开的 PowerShell 里粘贴，不要再套一层 powershell -Command）：
-   Set-ExecutionPolicy Bypass -Scope Process -Force; $d = Join-Path $env:TEMP 'fo-app.ps1'; irm 'https://raw.githubusercontent.com/sg756/fo/main/scripts/mobile/remote-one-click.ps1' -OutFile $d; & $d -ApiBase 'http://服务器IP/api' -AppName '你的应用名' -PackageName 'com.example.app'
+   Set-ExecutionPolicy Bypass -Scope Process -Force; $d = Join-Path $env:TEMP 'fo-app.ps1'; irm 'https://raw.githubusercontent.com/sg756/fo/main/scripts/mobile/remote-one-click.ps1' -OutFile $d; & $d -ApiBase 'http://这台Nginx的IP:端口/api' -AppName '你的应用名' -PackageName 'com.example.app'
 
    也可以只拉包、不重装环境：
    sudo bash /opt/dist-release/scripts/install-env/fetch-dist.sh
@@ -59,23 +59,23 @@
     方式：Expo EAS 云构建。空 Windows 不用先装 Node、不用先下代码、不用 Android SDK。
     必填缺一个就退出，不开始打包：-ApiBase -AppName -PackageName
     一条命令（第一次没登录会打开浏览器）：
-      Set-ExecutionPolicy Bypass -Scope Process -Force; $d = Join-Path $env:TEMP 'fo-app.ps1'; irm 'https://raw.githubusercontent.com/sg756/fo/main/scripts/mobile/remote-one-click.ps1' -OutFile $d; & $d -ApiBase 'http://服务器IP/api' -AppName '你的应用名' -PackageName 'com.example.app'
+      Set-ExecutionPolicy Bypass -Scope Process -Force; $d = Join-Path $env:TEMP 'fo-app.ps1'; irm 'https://raw.githubusercontent.com/sg756/fo/main/scripts/mobile/remote-one-click.ps1' -OutFile $d; & $d -ApiBase 'http://这台Nginx的IP:端口/api' -AppName '你的应用名' -PackageName 'com.example.app'
     私有仓再加 -GhToken '你的PAT'。图标可不填，要换图再加 -Icon D:\你的图标.png
     -ExpoToken 可不填；已有 Token 再加 -ExpoToken "你的ExpoToken"
-    -ApiBase 是打进 APK 的接口地址，地址变了就改这个参数。
+    -ApiBase 与 H5 相同，填 http://这台Nginx的IP:端口/api。手机不直连后台，请求先到这台 Nginx，再转到后台。地址变了就改这个参数。
     换 Expo 账号只在这一次、在 -ApiBase 前加 -sw。下次不要加。
     本机已经有仓库时，也可以：
       powershell -ExecutionPolicy Bypass -File scripts\mobile\one-click.ps1 `
-        -ApiBase http://服务器IP/api `
+        -ApiBase http://这台Nginx的IP:端口/api `
         -AppName "你的应用名" `
         -PackageName com.example.app
     -Icon 可不填，用仓库默认图标。要换图再加 -Icon D:\你的图标.png（必须是已存在的 .png）
     -ExpoToken 可不填。没登录会打开浏览器；已有 Token 再加 -ExpoToken "你的ExpoToken"
     换 Expo 账号加 -sw（仍要带上面三个必填，浏览器里登录新账号）：
       powershell -ExecutionPolicy Bypass -File scripts\mobile\one-click.ps1 -sw `
-        -ApiBase http://服务器IP/api -AppName "你的应用名" -PackageName com.example.app
+        -ApiBase http://这台Nginx的IP:端口/api -AppName "你的应用名" -PackageName com.example.app
     内测加 -Profile preview；上架加 -Profile store
-    热更新：powershell -ExecutionPolicy Bypass -File scripts\mobile\one-click.ps1 -Action update -ApiBase http://服务器IP/api
+    热更新：powershell -ExecutionPolicy Bypass -File scripts\mobile\one-click.ps1 -Action update -ApiBase http://这台Nginx的IP:端口/api
     菜单版：scripts\mobile\C\build.ps1
 
    改应用名 / 包名 / 图标（都在 apps\mobile）

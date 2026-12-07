@@ -91,6 +91,12 @@ async function main() {
     console.log('已创建默认佣金规则: 抽成=10% 池内直推=25% 间推=50% 平台=25%');
   }
 
+  await prisma.depositFeeSetting.upsert({
+    where: { id: 'default' },
+    create: { id: 'default', feeRate: 0 },
+    update: {},
+  });
+
   const sampleProxies = await prisma.ipProxy.findMany({
     where: {
       OR: [

@@ -7,18 +7,18 @@ const ACTIONS = [
   {
     range: '1m' as const,
     label: '清理 1 个月前',
-    confirm: '删除 1 个月前的已结束挂单日志、平仓利润和佣金记录？最近 1 个月保留。',
+    confirm: '删除 1 个月前的已结束挂单日志、平仓利润、佣金记录和充值手续费记录？最近 1 个月保留。',
   },
   {
     range: '3m' as const,
     label: '清理 3 个月前',
-    confirm: '删除 3 个月前的已结束挂单日志、平仓利润和佣金记录？最近 3 个月保留。',
+    confirm: '删除 3 个月前的已结束挂单日志、平仓利润、佣金记录和充值手续费记录？最近 3 个月保留。',
   },
   {
     range: 'all' as const,
     label: '全部清理',
     confirm:
-      '清空全部已结束挂单日志、平仓利润和佣金记录？总览上的累计成交和累计利润、佣金会从 0 重新计。此操作不可恢复。',
+      '清空全部已结束挂单日志、平仓利润、佣金记录和充值手续费记录？总览上的累计成交和累计利润、佣金会从 0 重新计。此操作不可恢复。',
   },
 ];
 
@@ -31,7 +31,7 @@ export function StatsResetPage() {
     setBusy(item.range);
     try {
       const res = await AdminApi.resetTrackingStats(item.range);
-      const text = `已删除挂单日志 ${res.deleted.logs} 条，平仓利润 ${res.deleted.profits} 条，佣金记录 ${res.deleted.commissions} 条`;
+      const text = `已删除挂单日志 ${res.deleted.logs} 条，平仓利润 ${res.deleted.profits} 条，佣金记录 ${res.deleted.commissions} 条，充值手续费 ${res.deleted.fees} 条`;
       setLast(text);
       toast(text, 'ok');
     } catch (e: any) {
@@ -46,10 +46,10 @@ export function StatsResetPage() {
       <div className="card" style={{ maxWidth: 720 }}>
         <h3 style={{ marginTop: 0 }}>数据清理</h3>
         <p className="hint">
-          用来把总览「合约」里的累计成交、失败，以及「利润与佣金」清回可跟踪的起点。1 个月、3 个月只删那个时间点之前的记录；全部清理后，累计数字从 0 开始算。
+          用来把总览「合约」里的累计成交、失败，以及「利润与佣金」、充值手续费记录清回可跟踪的起点。1 个月、3 个月只删那个时间点之前的记录；全部清理后，累计数字从 0 开始算。
         </p>
         <p className="hint">
-          准备下单、已挂单、撤单失败这些还没结束的单会留下。点卡余额、充值、提现和用户不会改。已经进点卡的佣金不会扣回。
+          准备下单、已挂单、撤单失败这些还没结束的单会留下。点卡余额、充值单、提现和用户不会改。已经进点卡的到账和佣金不会扣回。充值手续费记录按入账时间删。
         </p>
         <div className="row" style={{ marginTop: 16 }}>
           {ACTIONS.map((item) => (

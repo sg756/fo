@@ -33,10 +33,10 @@ GOST 代理（CentOS 9，端口默认 1080）：
   curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/gost/install-gost-centos9.sh | sudo bash -s -- --user='你的账号' --pass='你的密码'
 
 手机版打包（空 Windows，在已打开的 PowerShell 里粘贴）：
-  Set-ExecutionPolicy Bypass -Scope Process -Force; $d = Join-Path $env:TEMP 'fo-app.ps1'; irm 'https://raw.githubusercontent.com/sg756/fo/main/scripts/mobile/remote-one-click.ps1' -OutFile $d; & $d -ApiBase 'http://服务器IP/api' -AppName '你的应用名' -PackageName 'com.example.app'
-  -ApiBase 是打进 APK 的接口地址。地址变了就改这个参数，不用改脚本。
+  Set-ExecutionPolicy Bypass -Scope Process -Force; $d = Join-Path $env:TEMP 'fo-app.ps1'; irm 'https://raw.githubusercontent.com/sg756/fo/main/scripts/mobile/remote-one-click.ps1' -OutFile $d; & $d -ApiBase 'http://这台Nginx的IP:端口/api' -AppName '你的应用名' -PackageName 'com.example.app'
+  -ApiBase 与 H5 相同，填 http://这台Nginx的IP:端口/api。手机不直连后台。地址变了就改这个参数，不用改脚本。
   换 Expo 账号只在这一次加上 -sw，下次不要加：
-  Set-ExecutionPolicy Bypass -Scope Process -Force; $d = Join-Path $env:TEMP 'fo-app.ps1'; irm 'https://raw.githubusercontent.com/sg756/fo/main/scripts/mobile/remote-one-click.ps1' -OutFile $d; & $d -sw -ApiBase 'http://服务器IP/api' -AppName '你的应用名' -PackageName 'com.example.app'
+  Set-ExecutionPolicy Bypass -Scope Process -Force; $d = Join-Path $env:TEMP 'fo-app.ps1'; irm 'https://raw.githubusercontent.com/sg756/fo/main/scripts/mobile/remote-one-click.ps1' -OutFile $d; & $d -sw -ApiBase 'http://这台Nginx的IP:端口/api' -AppName '你的应用名' -PackageName 'com.example.app'
   私有仓加 -GhToken '你的PAT'。已有 Token 再加 -ExpoToken "你的ExpoToken"
 
 配置文件（脚本执行前先改）：

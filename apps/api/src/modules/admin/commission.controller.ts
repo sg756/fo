@@ -10,10 +10,10 @@ class RuleDto {
   @IsOptional() @IsString() name?: string;
   /** 每单从正利润抽取的比例（抽成池） */
   @IsNumber() @Min(0) @Max(1) extractRate: number;
-  /** 以下三级相对抽成池 */
+  /** 直推、间推相对充值实际到账。平台不再参与充值分润。 */
   @IsNumber() @Min(0) @Max(1) l1Rate: number;
   @IsNumber() @Min(0) @Max(1) l2Rate: number;
-  @IsNumber() @Min(0) @Max(1) platformRate: number;
+  @IsOptional() @IsNumber() @Min(0) @Max(1) platformRate?: number;
   @IsOptional() @IsBoolean() active?: boolean;
 }
 
@@ -74,11 +74,6 @@ export class CommissionController {
   @Get('daily-summary')
   dailySummary(@Query('earnerId') earnerId: string, @Query('days') days = '90') {
     return this.svc.dailySummary({ earnerId, days: Number(days) || 90 });
-  }
-
-  @Post('settle')
-  settle(@CurrentUser('sub') actorId: string) {
-    return this.svc.settle(actorId);
   }
 
   /**

@@ -18,22 +18,22 @@ App（Expo）打包脚本总说明
 
 选哪个？
   用户什么都没装 → remote-one-click.ps1（一条命令下载源码、装 Node、云端打包）
-       Set-ExecutionPolicy Bypass -Scope Process -Force; $d = Join-Path $env:TEMP 'fo-app.ps1'; irm 'https://raw.githubusercontent.com/sg756/fo/main/scripts/mobile/remote-one-click.ps1' -OutFile $d; & $d -ApiBase 'http://服务器IP/api' -AppName '你的应用名' -PackageName 'com.example.app'
+       Set-ExecutionPolicy Bypass -Scope Process -Force; $d = Join-Path $env:TEMP 'fo-app.ps1'; irm 'https://raw.githubusercontent.com/sg756/fo/main/scripts/mobile/remote-one-click.ps1' -OutFile $d; & $d -ApiBase 'http://这台Nginx的IP:端口/api' -AppName '你的应用名' -PackageName 'com.example.app'
        私有仓加 -GhToken '你的PAT'
   本机已有仓库 → one-click.ps1
        必填缺一即报错退出：-ApiBase -AppName -PackageName
        -Icon 可不填、"" 或空格，此时用仓库默认图标
        -ExpoToken 可不填：未登录会打开浏览器，成功后登录态和 projectId 记在本机
-       -ApiBase 是打进 APK 的接口地址，地址变了就改这个参数。
+       -ApiBase 与 H5 相同，填 http://这台Nginx的IP:端口/api。手机不直连后台，请求先到这台 Nginx。地址变了就改这个参数。
        换账号加 -sw：只在这一次退出旧账号、清空旧 projectId，再登录新账号并继续打包。下次不要加 -sw。
          powershell -ExecutionPolicy Bypass -File scripts\mobile\one-click.ps1 `
-           -ApiBase http://服务器IP/api -AppName "你的应用名" -PackageName com.example.app `
+           -ApiBase http://这台Nginx的IP:端口/api -AppName "你的应用名" -PackageName com.example.app `
            -ExpoToken "你的ExpoToken"
          powershell -ExecutionPolicy Bypass -File scripts\mobile\one-click.ps1 -sw `
-           -ApiBase http://服务器IP/api -AppName "你的应用名" -PackageName com.example.app
+           -ApiBase http://这台Nginx的IP:端口/api -AppName "你的应用名" -PackageName com.example.app
        内测加 -Profile preview；上架加 -Profile store
        热更新仍只需 -ApiBase：
-         powershell -ExecutionPolicy Bypass -File scripts\mobile\one-click.ps1 -Action update -ApiBase http://服务器IP/api
+         powershell -ExecutionPolicy Bypass -File scripts\mobile\one-click.ps1 -Action update -ApiBase http://这台Nginx的IP:端口/api
   给不熟命令的人 → 方案 C 菜单
        powershell -ExecutionPolicy Bypass -File scripts\mobile\C\build.ps1
   喜欢分步 → 方案 B
@@ -53,7 +53,7 @@ App（Expo）打包脚本总说明
 配置项说明
   见 mobile.conf 内每个字段上方注释。
   默认 EAS_PROFILE=production → 正式 APK。
-  服务器地址：API_BASE（App）、WEB_API_BASE（H5，可空）。
+  服务器地址：API_BASE 与 H5 相同，填 http://这台Nginx的IP:端口/api。WEB_API_BASE 可空，空则与 API_BASE 相同。
   打包前脚本会写入 apps/mobile/src/api/api.endpoint.ts。
   产物：preview/production = APK；store = 上架 AAB（Google Play）。
 

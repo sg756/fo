@@ -11,6 +11,7 @@ import { DepositChain, depositNetworkOptions, resolveDepositChain } from '../dep
 import { allocUniqueInviteCode, isNumericInviteCode } from '../../common/invite-code';
 import { PointAlertService } from './point-alert.service';
 import { NoticeService } from './notice.service';
+import { transferCommissionToPoint } from './commission-transfer';
 
 class WithdrawDto {
   @IsNumber() @Min(0.0001) amount: number;
@@ -211,6 +212,12 @@ export class AccountController {
   @Post('withdraw-address')
   setWithdrawAddress(@CurrentUser('sub') userId: string, @Body() dto: WithdrawAddressDto) {
     return this.withdraw.setWithdrawAddress(userId, dto);
+  }
+
+  /** 可用佣金整笔划入点卡。小于等于 0 拒绝。 */
+  @Post('commission-transfer')
+  transferCommission(@CurrentUser('sub') userId: string) {
+    return transferCommissionToPoint(this.prisma, userId);
   }
 
   /** 提现申请: 使用已保存地址, 并锁定点卡金额 */

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AdminApi } from '../api';
 import { confirmDialog } from '../components/ConfirmDialog';
+import { toast } from '../components/Toast';
 import { Pagination } from '../components/Pagination';
 import { usePager } from '../hooks/usePager';
 import { EXCHANGES } from '../exchanges';
@@ -16,9 +17,12 @@ export function CommissionPage() {
 
   const [l1, setL1] = useState('25');
   const [l2, setL2] = useState('50');
-  const [platform, setPlatform] = useState('25');
   const [extract, setExtract] = useState('10');
   const [name, setName] = useState('default');
+  const [minWithdraw, setMinWithdraw] = useState('0');
+  const [feePct, setFeePct] = useState('5');
+  const [depositFeePct, setDepositFeePct] = useState('0');
+  const [cfgBusy, setCfgBusy] = useState('');
 
   // 手动录入平仓利润 (补录)
   const [mpQuery, setMpQuery] = useState('');
@@ -57,7 +61,6 @@ export function CommissionPage() {
         setExtract(String(Number(active.extractRate ?? 1) * 100));
         setL1(String(Number(active.l1Rate) * 100));
         setL2(String(Number(active.l2Rate) * 100));
-        setPlatform(String(Number(active.platformRate) * 100));
       }
     } catch (e: any) {
       setErr(e.message);
@@ -66,20 +69,76 @@ export function CommissionPage() {
 
   useEffect(() => {
     load();
+    AdminApi.withdrawConfig()
+      .then((c) => {
+        setMinWithdraw(String(c.minWithdrawAmount ?? 0));
+        const rate = Number(c.feeRate);
+        setFeePct(Number.isFinite(rate) ? String(Number((rate * 100).toFixed(4))) : '5');
+      })
+      .catch(() => {});
+    AdminApi.depositFeeSetting()
+      .then((s) => {
+        const rate = Number(s.feeRate);
+        setDepositFeePct(Number.isFinite(rate) ? String(Number((rate * 100).toFixed(4))) : '0');
+      })
+      .catch(() => {});
   }, [load]);
 
+  async function saveWithdrawConfig() {
+    const min = Number(minWithdraw);
+    const fee = Number(feePct);
+    if (!Number.isFinite(min) || min < 0) {
+      toast('最低提现金额须为 ≥0 的数字；0 表示不限制', 'err');
+      return;
+    }
+    if (!Number.isFinite(fee) || fee < 0 || fee > 100) {
+      toast('提现手续费须为 0 到 100 的百分数', 'err');
+      return;
+    }
+    setCfgBusy('withdraw');
+    try {
+      const [savedMin, savedFee] = await Promise.all([
+        AdminApi.setWithdrawMinAmount(min),
+        AdminApi.setWithdrawFeeRate(fee / 100),
+      ]);
+      setMinWithdraw(String(savedMin.minWithdrawAmount));
+      setFeePct(String(Number((Number(savedFee.feeRate) * 100).toFixed(4))));
+      toast('提现配置已保存', 'ok');
+    } catch (e: any) {
+      toast(e.message || '保存失败', 'err');
+    } finally {
+      setCfgBusy('');
+    }
+  }
+
+  async function saveDepositFee() {
+    const n = Number(depositFeePct);
+    if (!Number.isFinite(n) || n < 0 || n > 100) {
+      toast('充值手续费须为 0 到 100 的百分数', 'err');
+      return;
+    }
+    setCfgBusy('deposit');
+    try {
+      const r = await AdminApi.saveDepositFeeSetting(n / 100);
+      setDepositFeePct(String(Number((Number(r.feeRate) * 100).toFixed(4))));
+      toast('充值手续费已保存', 'ok');
+    } catch (e: any) {
+      toast(e.message || '保存失败', 'err');
+    } finally {
+      setCfgBusy('');
+    }
+  }
+
   async function saveRule() {
-    setMsg('');
     const extractRate = Number(extract) / 100;
     const l1Rate = Number(l1) / 100;
     const l2Rate = Number(l2) / 100;
-    const platformRate = Number(platform) / 100;
     if (!Number.isFinite(extractRate) || extractRate < 0 || extractRate > 1) {
-      setErr('每单抽成比例须在 0～100%');
+      toast('平仓扣除点卡比例须在 0～100%', 'err');
       return;
     }
-    if (l1Rate + l2Rate + platformRate > 1) {
-      setErr('抽成池内三级比例之和不能超过 100%');
+    if (l1Rate + l2Rate > 1) {
+      toast('直推与间推比例之和不能超过 100%', 'err');
       return;
     }
     try {
@@ -88,25 +147,13 @@ export function CommissionPage() {
         extractRate,
         l1Rate,
         l2Rate,
-        platformRate,
+        platformRate: 0,
         active: true,
       });
-      setMsg('佣金规则已保存并启用');
+      toast('分润比例已保存并启用', 'ok');
       load();
     } catch (e: any) {
-      setErr(e.message);
-    }
-  }
-
-  async function settle() {
-    setMsg('');
-    if (!(await confirmDialog('立即结算所有未结算的获利利润，按当前规则分润？'))) return;
-    try {
-      const res = await AdminApi.settleCommission();
-      setMsg(`结算完成${typeof res === 'object' ? '：' + JSON.stringify(res) : ''}`);
-      load();
-    } catch (e: any) {
-      setErr(e.message);
+      toast(e.message || '保存失败', 'err');
     }
   }
 
@@ -120,14 +167,13 @@ export function CommissionPage() {
         extractRate: Number(r.extractRate ?? 1),
         l1Rate: Number(r.l1Rate),
         l2Rate: Number(r.l2Rate),
-        platformRate: Number(r.platformRate),
+        platformRate: 0,
         active: true,
       });
       setName(r.name || 'default');
       setExtract(String(Number(r.extractRate ?? 1) * 100));
       setL1(String(Number(r.l1Rate) * 100));
       setL2(String(Number(r.l2Rate) * 100));
-      setPlatform(String(Number(r.platformRate) * 100));
       setMsg(`已重新启用规则「${r.name || r.id}」`);
       load();
     } catch (e: any) {
@@ -210,7 +256,7 @@ export function CommissionPage() {
         symbol: mpSymbol.trim() || '—',
         profit,
       });
-      setMsg(`利润已入库并结算：${JSON.stringify(res)}`);
+      setMsg(`利润已入库并扣点卡：${JSON.stringify(res)}`);
       setMpProfit('');
       load();
     } catch (e: any) {
@@ -243,7 +289,7 @@ export function CommissionPage() {
           className="help-tip"
           tabIndex={0}
           aria-label="规则说明"
-          data-tip="级差分销：正利润先按「每单抽成」抽出一部分（点卡只扣抽成），抽成池内再按直推 / 间推 / 平台分配；缺档或未分完归平台。余下利润归用户（交易所）。亏损不结算。开仓最低点卡在「跟单配置」设置。"
+          data-tip="平仓正利润按平仓扣除点卡比例扣用户点卡，扣下的金额整笔归平台，不再分给直推和间推。充值入账另做一次分润：基数是扣掉充值手续费后的实际到账，只分给直推和间推，不给平台。没有上级的那一档不发。"
         >
           ?
         </span>
@@ -251,52 +297,83 @@ export function CommissionPage() {
       {err ? <p className="err">{err}</p> : null}
       {msg ? <p className="hint">{msg}</p> : null}
 
+      <div className="card" style={{ marginBottom: 12 }}>
+        <h3>提现配置</h3>
+        <div className="row" style={{ flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+          <label>最低提现(USDT)</label>
+          <input
+            value={minWithdraw}
+            onChange={(e) => setMinWithdraw(e.target.value)}
+            placeholder="0=不限制"
+            title="填 0 时金额大于 0 即可申请"
+            style={{ width: 100 }}
+          />
+          <label>提现手续费%</label>
+          <input
+            value={feePct}
+            onChange={(e) => setFeePct(e.target.value)}
+            placeholder="5"
+            title="从提现数量中扣除。5 表示 5%，实际到账 = 提现数量减手续费。0 表示不收"
+            style={{ width: 80 }}
+          />
+          <button type="button" disabled={cfgBusy === 'withdraw'} onClick={() => void saveWithdrawConfig()}>
+            {cfgBusy === 'withdraw' ? '保存中…' : '保存'}
+          </button>
+        </div>
+        <p className="hint">手续费从用户填写的提现数量里扣，剩下的是实际到账。未改过时默认 5%。</p>
+      </div>
+
+      <div className="card" style={{ marginBottom: 12 }}>
+        <h3>充值手续费</h3>
+        <div className="row" style={{ flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+          <label>手续费比例%</label>
+          <input
+            value={depositFeePct}
+            onChange={(e) => setDepositFeePct(e.target.value)}
+            placeholder="0"
+            title="从充值金额里扣。5 表示 5%，点卡和充值分润都按扣完后的实际到账计算。0 表示不收"
+            style={{ width: 80 }}
+          />
+          <button type="button" disabled={cfgBusy === 'deposit'} onClick={() => void saveDepositFee()}>
+            {cfgBusy === 'deposit' ? '保存中…' : '保存'}
+          </button>
+        </div>
+        <p className="hint">
+          充值入账时按这个比例从充值金额里扣。用户点卡和充值分润都按扣完后的实际到账计算，只分给直推和间推。改比例只影响之后的新充值。每笔明细仍在「充值手续费」菜单。
+        </p>
+      </div>
+
       <div className="card">
         <h3>分润比例（%）</h3>
         <div className="row">
           <label>规则名</label>
           <input value={name} onChange={(e) => setName(e.target.value)} style={{ width: 140 }} />
-          <label>每单抽成%</label>
+          <label>平仓扣除点卡比例</label>
           <input
             value={extract}
             onChange={(e) => setExtract(e.target.value)}
             style={{ width: 80 }}
-            title="从正利润中抽取的比例，点卡只扣这一部分"
+            title="按百分数填，10 表示扣平仓正利润的 10%。扣下的金额归平台，不再分给上级"
           />
           <label>直推%</label>
           <input
             value={l1}
             onChange={(e) => setL1(e.target.value)}
             style={{ width: 80 }}
-            title="相对抽成池"
+            title="相对充值实际到账"
           />
           <label>间推%</label>
           <input
             value={l2}
             onChange={(e) => setL2(e.target.value)}
             style={{ width: 80 }}
-            title="相对抽成池"
-          />
-          <label>平台%</label>
-          <input
-            value={platform}
-            onChange={(e) => setPlatform(e.target.value)}
-            style={{ width: 80 }}
-            title="相对抽成池"
+            title="相对充值实际到账"
           />
           <button onClick={saveRule}>保存并启用</button>
-          <button className="ghost" onClick={settle}>
-            立即结算
-          </button>
         </div>
         <p className="hint">
-          例：盈利 100、抽成 {Number(extract) || 0}% → 扣点卡{' '}
-          {((100 * (Number(extract) || 0)) / 100).toFixed(2)}；再在抽成池内按直推/间推/平台分润。
-          池内合计 {(Number(l1) + Number(l2) + Number(platform)).toFixed(2)}%
-          {Number(l1) + Number(l2) + Number(platform) < 100
-            ? `（未分完 ${Math.max(0, 100 - (Number(l1) + Number(l2) + Number(platform))).toFixed(2)}% 归平台）`
-            : ''}
-          ；用户留利润 {(100 - (Number(extract) || 0)).toFixed(2)}%。
+          例：充值实际到账 100，只按直推/间推分成，合计{' '}
+          {(Number(l1) + Number(l2)).toFixed(2)}%。没有上级或没分完的部分不发给平台。平仓正利润在平仓时按平仓扣除点卡比例直接扣点卡，记入平仓消耗点卡，不再单独结算。
         </p>
       </div>
 
@@ -380,11 +457,11 @@ export function CommissionPage() {
           <label>利润</label>
           <input value={mpProfit} onChange={(e) => setMpProfit(e.target.value)} style={{ width: 100 }} placeholder="可负" />
           <button onClick={recordProfit} disabled={!mpUserId}>
-            入库并结算
+            入库
           </button>
         </div>
         <p className="hint">
-          利润 &gt; 0：只扣用户点卡分润并分佣（不入账获利）；≤ 0 只入库、标记已结算。
+          写入平仓利润后，正利润按平仓扣除点卡比例直接扣点卡，记入平仓消耗点卡。
         </p>
       </div>
 
@@ -395,10 +472,9 @@ export function CommissionPage() {
           <thead>
             <tr>
               <th>名称</th>
-              <th>每单抽成</th>
-              <th>直推(池内)</th>
-              <th>间推(池内)</th>
-              <th>平台(池内)</th>
+              <th>平仓扣除点卡比例</th>
+              <th>直推</th>
+              <th>间推</th>
               <th>启用</th>
               <th>更新时间</th>
               <th>操作</th>
@@ -413,7 +489,6 @@ export function CommissionPage() {
                 <td>{(Number(r.extractRate ?? 1) * 100).toFixed(2)}%</td>
                 <td>{(Number(r.l1Rate) * 100).toFixed(2)}%</td>
                 <td>{(Number(r.l2Rate) * 100).toFixed(2)}%</td>
-                <td>{(Number(r.platformRate) * 100).toFixed(2)}%</td>
                 <td>{r.active ? <span className="badge ok">启用</span> : <span className="badge">停用</span>}</td>
                 <td>{new Date(r.updatedAt || r.createdAt).toLocaleString()}</td>
                 <td className="ops">

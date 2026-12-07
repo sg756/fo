@@ -778,6 +778,105 @@ th { color: var(--muted); font-weight: 600; }
   width: 100%;
   margin: 0;
 }
+.tpl-inline {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.tpl-inline label {
+  margin: 0;
+  white-space: nowrap;
+}
+.tpl-field .tpl-inline input {
+  width: 120px;
+  flex: none;
+}
+.tpl-ladder {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin-top: 4px;
+}
+.tpl-ladder-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.tpl-ladder-block > label {
+  margin: 0;
+}
+.tpl-ladder .hint {
+  margin: 0;
+  line-height: 1.6;
+  max-width: 100%;
+}
+.tpl-ladder .tpl-inline input {
+  width: 140px;
+}
+.tpl-rules-mask { z-index: 1200; }
+.tpl-rules-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 8px;
+}
+.tpl-rules-hint .hint {
+  margin: 0;
+  flex: 1;
+}
+.tpl-plus {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 8px;
+  font-size: 22px;
+  line-height: 1;
+  font-weight: 500;
+}
+.tpl-rule-input {
+  width: 140px;
+  margin: 0;
+}
+.tpl-rules-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.tpl-rules-table th,
+.tpl-rules-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+.tpl-rules-table th {
+  color: var(--muted);
+  font-weight: 600;
+}
+.tpl-rules-table td:last-child,
+.tpl-rules-table th:last-child {
+  width: 72px;
+  text-align: right;
+}
+.tpl-icon-del {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: #ef4444;
+  color: #fff;
+}
+.tpl-icon-del:hover:not(:disabled) {
+  background: #dc2626;
+}
+.tpl-icon-del svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
 .tpl-checks {
   display: flex;
   flex-wrap: wrap;
@@ -791,6 +890,39 @@ th { color: var(--muted); font-weight: 600; }
   margin: 0;
 }
 .tpl-form .hint { margin: 0; }
+.tpl-form-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+.modal-panel.tpl-kind-modal {
+  width: min(820px, 100%);
+  height: min(680px, calc(100vh - 40px));
+  max-height: min(680px, calc(100vh - 40px));
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.tpl-kind-modal .modal-head,
+.tpl-kind-modal .tabs,
+.tpl-kind-modal .tpl-form-foot {
+  flex: none;
+}
+.tpl-kind-modal .modal-head {
+  position: static;
+  top: auto;
+}
+.tpl-kind-modal .tpl-form {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+.tpl-kind-modal .tpl-form-foot {
+  margin-top: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
 .tpl-scope { position: relative; margin: 0; }
 .tpl-account-box {
   display: flex;
@@ -1053,9 +1185,11 @@ th { color: var(--muted); font-weight: 600; }
   visibility: visible;
 }
 
-/* 佣金页：允许标题气泡溢出，不被 page-list / main 裁切 */
+/* 佣金页：整页滚动，底部规则历史不被上方配置卡片裁掉 */
 .main:has(.commission-page),
-.main:has(.keep-alive-pane.active .commission-page) {
+.main:has(.keep-alive-pane.active .commission-page),
+.keep-alive-host:has(.commission-page),
+.keep-alive-pane.active:has(.commission-page) {
   overflow: auto;
 }
 .commission-page.page-list {
@@ -1068,8 +1202,9 @@ th { color: var(--muted); font-weight: 600; }
   margin-bottom: 12px;
 }
 .commission-page .card.list-body {
-  flex: 1 1 auto;
-  min-height: min(520px, 55vh);
+  flex: none;
+  min-height: 0;
+  overflow: visible;
   margin-bottom: 12px;
 }
 

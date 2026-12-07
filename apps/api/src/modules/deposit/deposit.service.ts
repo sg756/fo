@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { formatUnits } from 'ethers';
 import { PrismaService } from '../../prisma/prisma.service';
 import { WalletService } from './wallet.service';
+import { applyRechargeCredit } from './recharge-credit';
 import {
   DEPOSIT_CHAINS,
   DepositChain,
@@ -111,26 +112,14 @@ export class DepositService {
         return tx.rechargeOrder.findUnique({ where: { id: rechargeId } });
       }
 
-      const card =
-        (await tx.pointCard.findUnique({ where: { userId: order.userId } })) ??
-        (await tx.pointCard.create({ data: { userId: order.userId } }));
-      const amount = new Prisma.Decimal(order.amount);
-      const balanceAfter = new Prisma.Decimal(card.balance).add(amount);
-      await tx.pointCard.update({ where: { userId: order.userId }, data: { balance: balanceAfter } });
-      const ptx = await tx.pointCardTx.create({
-        data: {
-          userId: order.userId,
-          type: 'RECHARGE',
-          amount,
-          balanceAfter,
-          refType: 'RechargeOrder',
-          refId: order.id,
-          remark: `充值入账 ${order.tokenSymbol} ${order.chain}`,
-        },
-      });
+      const credited = await applyRechargeCredit(
+        tx,
+        order,
+        `充值入账 ${order.tokenSymbol} ${order.chain}`,
+      );
       return tx.rechargeOrder.update({
         where: { id: order.id },
-        data: { pointTxId: ptx.id, status: 'CREDITED' },
+        data: { pointTxId: credited.pointTxId, status: 'CREDITED' },
       });
     });
   }

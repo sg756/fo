@@ -80,6 +80,7 @@ enum PointTxType {
   WITHDRAW_REFUND // 提现驳回退回
   TRADE_PNL // 平仓获利入账(用户点卡)
   ADJUST // 人工调整
+  COMMISSION_TRANSFER // 佣金划拨到点卡
 }
 
 enum RechargeStatus {
@@ -186,6 +187,7 @@ model User {
   wallets          Wallet[]
   pointTxs         PointCardTx[]
   rechargeOrders   RechargeOrder[]
+  rechargeFees     RechargeFee[]
   withdrawRequests WithdrawRequest[]
   exchangeKeys     ExchangeKey[]
   followConfigs    UserFollowConfig[]
@@ -316,21 +318,25 @@ model ProfitRecord {
 }
 
 model CommissionRecord {
-  id           String          @id @default(cuid())
-  earnerId     String // 获得佣金者
-  earner       User            @relation("CommissionEarner", fields: [earnerId], references: [id])
-  fromUserId   String // 产生利润的用户
-  fromUser     User            @relation("CommissionSource", fields: [fromUserId], references: [id])
-  profitId     String
-  profit       ProfitRecord    @relation(fields: [profitId], references: [id])
-  level        CommissionLevel
-  rate         Decimal         @db.Decimal(10, 6)
-  amount       Decimal         @db.Decimal(30, 10)
-  createdAt    DateTime        @default(now())
+  id            String          @id @default(cuid())
+  earnerId      String // 获得佣金者
+  earner        User            @relation("CommissionEarner", fields: [earnerId], references: [id])
+  fromUserId    String // 产生这笔分润的用户
+  fromUser      User            @relation("CommissionSource", fields: [fromUserId], references: [id])
+  /// 旧的平仓利润来源。新分润改挂充值手续费记录，此项可空
+  profitId      String?
+  profit        ProfitRecord?   @relation(fields: [profitId], references: [id])
+  rechargeFeeId String?         @map("recharge_fee_id")
+  rechargeFee   RechargeFee?    @relation(fields: [rechargeFeeId], references: [id])
+  level         CommissionLevel
+  rate          Decimal         @db.Decimal(10, 6)
+  amount        Decimal         @db.Decimal(30, 10)
+  createdAt     DateTime        @default(now())
 
   @@index([earnerId])
   @@index([fromUserId])
   @@index([profitId])
+  @@index([rechargeFeeId])
   @@map("commission_records")
 }
 
@@ -343,7 +349,7 @@ model PointCard {
   // 跟单点卡（充值等；不可提现）
   balance   Decimal  @default(0) @db.Decimal(30, 10)
   frozen    Decimal  @default(0) @db.Decimal(30, 10)
-  // 可提佣金（平仓分润入账；仅此可提现）
+  // 可提佣金（充值实际到账分润入账；仅此可提现）
   commissionBalance Decimal @default(0) @db.Decimal(30, 10)
   commissionFrozen  Decimal @default(0) @db.Decimal(30, 10)
   // 累计入账佣金：分润入账时累加，提现不扣；不依赖流水
@@ -442,9 +448,44 @@ model RechargeOrder {
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
 
+  fee RechargeFee?
+
   @@index([userId])
   @@index([status])
   @@map("recharge_orders")
+}
+
+/// 全平台一条。充值入账时按当时比例扣手续费，余下为用户实际到账。
+model DepositFeeSetting {
+  id          String   @id @default("default")
+  feeRate     Decimal  @default(0) @map("fee_rate") @db.Decimal(10, 6)
+  updatedById String?  @map("updated_by_id")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("deposit_fee_settings")
+}
+
+/// 一笔充值对应一条。手续费、实际到账、分润基数都记在这里，可倒查充值单。
+model RechargeFee {
+  id              String        @id @default(cuid())
+  rechargeOrderId String        @unique @map("recharge_order_id")
+  rechargeOrder   RechargeOrder @relation(fields: [rechargeOrderId], references: [id])
+  userId          String        @map("user_id")
+  user            User          @relation(fields: [userId], references: [id])
+  chain           String
+  tokenSymbol     String        @map("token_symbol")
+  grossAmount     Decimal       @map("gross_amount") @db.Decimal(30, 10)
+  feeRate         Decimal       @map("fee_rate") @db.Decimal(10, 6)
+  feeAmount       Decimal       @map("fee_amount") @db.Decimal(30, 10)
+  creditedAmount  Decimal       @map("credited_amount") @db.Decimal(30, 10)
+  pointTxId       String?       @map("point_tx_id")
+  createdAt       DateTime      @default(now()) @map("created_at")
+
+  commissions CommissionRecord[]
+
+  @@index([createdAt])
+  @@index([userId, createdAt])
+  @@map("recharge_fees")
 }
 
 model CollectionConfig {
@@ -869,8 +910,12 @@ model FollowTemplate {
   unitAmount   Decimal  @db.Decimal(30, 10) @map("unit_amount")
   /// 比例基准本金：开仓倍数 = 最少投入总本金 / 本值
   maxPrincipal Decimal  @db.Decimal(30, 10) @map("max_principal")
-  /// 最少投入总本金：开仓倍数的分子，须大于 0
+  /// 最少投入总本金：开仓倍数的分子，须大于 0。平仓仍用这个倍数
   minInvestAmount Decimal @default(0) @db.Decimal(30, 10) @map("min_invest_amount")
+  /// 首仓占自己合约账户 USDT 的百分比。仅 ruleKind=LADDER 使用
+  firstOrderPct Decimal @default(0) @map("first_order_pct") @db.Decimal(10, 4)
+  /// RATIO=开仓倍数模板；LADDER=账户比例补仓模板。两种不能同时应用
+  ruleKind String @default("RATIO") @map("rule_kind") @db.VarChar(16)
   active       Boolean  @default(true)
   /// 全系统唯一的全局模板。是否对所有人生效由系统配置 follow_global_applied 决定
   isGlobal     Boolean  @default(false) @map("is_global")
@@ -880,6 +925,7 @@ model FollowTemplate {
 
   exchanges   FollowTemplateExchange[]
   accounts    FollowTemplateAccount[]
+  addRules    FollowTemplateAddRule[]
   userConfigs UserFollowConfig[]
 
   @@index([active])
@@ -898,6 +944,19 @@ model FollowTemplateExchange {
   @@unique([templateId, exchange])
   @@index([exchange])
   @@map("follow_template_exchanges")
+}
+
+/// 全局模板的补仓档。sort 从 1 起，第 n 次补仓名义金额 = 首仓名义金额 × multiplier
+model FollowTemplateAddRule {
+  id         String         @id @default(cuid())
+  templateId String         @map("template_id")
+  template   FollowTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  sort       Int
+  multiplier Decimal        @db.Decimal(20, 8)
+  createdAt  DateTime       @default(now()) @map("created_at")
+
+  @@unique([templateId, sort])
+  @@map("follow_template_add_rules")
 }
 
 /// 模板跟的中间件主账户。allAccounts 为 true 时不写行

@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { applyRechargeCredit } from '../deposit/recharge-credit';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { getPrimaryChain, resolveDepositChain } from '../deposit/chain.config';
@@ -271,26 +272,15 @@ export class PointCardService {
       }
 
       const fresh = await tx.rechargeOrder.findUnique({ where: { id: rechargeId } });
-      const card =
-        (await tx.pointCard.findUnique({ where: { userId: fresh!.userId } })) ??
-        (await tx.pointCard.create({ data: { userId: fresh!.userId } }));
-      const amount = new Prisma.Decimal(fresh!.amount);
-      const balanceAfter = new Prisma.Decimal(card.balance).add(amount);
-      await tx.pointCard.update({ where: { userId: fresh!.userId }, data: { balance: balanceAfter } });
-      const ptx = await tx.pointCardTx.create({
-        data: {
-          userId: fresh!.userId,
-          type: 'RECHARGE',
-          amount,
-          balanceAfter,
-          refType: 'RechargeOrder',
-          refId: fresh!.id,
-          remark: `充值入账 ${fresh!.tokenSymbol}`,
-        },
-      });
+      if (!fresh) throw new NotFoundException('充值订单不存在');
+      const credited = await applyRechargeCredit(
+        tx,
+        fresh,
+        `充值入账 ${fresh.tokenSymbol} ${fresh.chain}`,
+      );
       return tx.rechargeOrder.update({
-        where: { id: fresh!.id },
-        data: { pointTxId: ptx.id, status: 'CREDITED' },
+        where: { id: fresh.id },
+        data: { pointTxId: credited.pointTxId, status: 'CREDITED' },
       });
     });
   }
@@ -392,12 +382,6 @@ export class PointCardService {
     const amount = new Prisma.Decimal(amountNum);
 
     return this.prisma.$transaction(async (tx) => {
-      const card =
-        (await tx.pointCard.findUnique({ where: { userId } })) ??
-        (await tx.pointCard.create({ data: { userId } }));
-      const balanceAfter = new Prisma.Decimal(card.balance).add(amount);
-      await tx.pointCard.update({ where: { userId }, data: { balance: balanceAfter } });
-
       const order = await tx.rechargeOrder.create({
         data: {
           userId,
@@ -411,24 +395,14 @@ export class PointCardService {
         },
       });
 
-      const ptx = await tx.pointCardTx.create({
-        data: {
-          userId,
-          type: 'RECHARGE',
-          amount,
-          balanceAfter,
-          refType: 'RechargeOrder',
-          refId: order.id,
-          remark: `手动充值：${remark}`,
-        },
-      });
-
+      const credited = await applyRechargeCredit(tx, order, `手动充值：${remark}`);
       return tx.rechargeOrder.update({
         where: { id: order.id },
-        data: { pointTxId: ptx.id },
+        data: { pointTxId: credited.pointTxId },
         include: {
           user: { select: { id: true, userNo: true, email: true, nickname: true } },
           wallet: { select: { address: true, chain: true } },
+          fee: true,
         },
       });
     });

@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { UserRole } from '../../common/auth-role';
-import { IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
 import { JwtAuthGuard, RolesGuard } from '../../common/guards';
 import { CurrentUser, Roles } from '../../common/decorators';
 import { WithdrawService } from './withdraw.service';
@@ -15,6 +15,9 @@ class ReleaseDto {
 }
 class MinWithdrawDto {
   @IsNumber() @Min(0) amount: number;
+}
+class WithdrawFeeRateDto {
+  @IsNumber() @Min(0) @Max(1) feeRate: number;
 }
 
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -49,13 +52,21 @@ export class WithdrawAdminController {
 
   @Get('config')
   async config() {
-    const minWithdrawAmount = await this.svc.getMinWithdrawAmount();
-    return { minWithdrawAmount };
+    const [minWithdrawAmount, feeRate] = await Promise.all([
+      this.svc.getMinWithdrawAmount(),
+      this.svc.getFeeRate(),
+    ]);
+    return { minWithdrawAmount, feeRate };
   }
 
   @Post('config/min-amount')
   setMinAmount(@Body() dto: MinWithdrawDto) {
     return this.svc.setMinWithdrawAmount(dto.amount);
+  }
+
+  @Post('config/fee-rate')
+  setFeeRate(@Body() dto: WithdrawFeeRateDto) {
+    return this.svc.setFeeRate(dto.feeRate);
   }
 
   @Get('release-logs')

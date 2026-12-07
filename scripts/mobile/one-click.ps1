@@ -8,7 +8,7 @@
 #       -Profile production|preview|store（默认 production）
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\mobile\one-click.ps1 `
-#     -ApiBase http://服务器IP/api `
+#     -ApiBase http://这台Nginx的IP:端口/api `
 #     -AppName "我的应用" `
 #     -PackageName com.example.app `
 #     -Icon D:\logo.png `
@@ -16,7 +16,7 @@
 #
 # 换账号（仍要带上面的必填参数；浏览器里登录新账号）：
 #   powershell -ExecutionPolicy Bypass -File scripts\mobile\one-click.ps1 -sw `
-#     -ApiBase http://服务器IP/api -AppName "我的应用" -PackageName com.example.app
+#     -ApiBase http://这台Nginx的IP:端口/api -AppName "我的应用" -PackageName com.example.app
 # =============================================================================
 
 param(
@@ -45,7 +45,7 @@ if ($Yes) { $global:MobileYes = $true }
 function Show-SelfBuildUsage {
   Write-Host "示例（图标可不填，用默认）：" -ForegroundColor Yellow
   Write-Host "  powershell -ExecutionPolicy Bypass -File scripts\mobile\one-click.ps1 ``"
-  Write-Host "    -ApiBase http://服务器IP/api ``"
+  Write-Host "    -ApiBase http://这台Nginx的IP:端口/api ``"
   Write-Host "    -AppName `"我的应用`" ``"
   Write-Host "    -PackageName com.example.app ``"
   Write-Host "    -Icon D:\logo.png ``"
@@ -55,7 +55,7 @@ function Show-SelfBuildUsage {
 
 function Test-SelfBuildParams {
   $missing = @()
-  if (-not $ApiBase -or -not $ApiBase.Trim()) { $missing += "-ApiBase      接口地址，例 http://服务器IP/api" }
+  if (-not $ApiBase -or -not $ApiBase.Trim()) { $missing += "-ApiBase      与 H5 相同，例 http://这台Nginx的IP:端口/api" }
   if (-not $AppName -or -not $AppName.Trim()) { $missing += "-AppName      应用名（桌面显示）" }
   if (-not $PackageName -or -not $PackageName.Trim()) { $missing += "-PackageName  安卓包名，例 com.example.app" }
   if ($missing.Count -gt 0) {

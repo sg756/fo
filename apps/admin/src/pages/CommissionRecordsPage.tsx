@@ -251,17 +251,29 @@ export function CommissionRecordsPage() {
                       className="mono nowrap"
                       style={{
                         color:
-                          Number(r.profit?.profit) >= 0 ? 'var(--ok)' : 'var(--danger, #c0392b)',
+                          Number(r.rechargeFee?.creditedAmount ?? r.profit?.profit) >= 0
+                            ? 'var(--ok)'
+                            : 'var(--danger, #c0392b)',
                       }}
                     >
-                      {r.profit ? fmtProfit(r.profit.profit) : '—'}
-                    </td>
-                    <td className="nowrap">{coinLabel(r.profit)}</td>
-                    <td className="mono nowrap" title={r.profit?.orderId || undefined}>
-                      {r.profit?.orderId || '—'}
+                      {r.rechargeFee
+                        ? fmtProfit(r.rechargeFee.creditedAmount)
+                        : r.profit
+                          ? fmtProfit(r.profit.profit)
+                          : '—'}
                     </td>
                     <td className="nowrap">
-                      {SOURCE_LABEL[r.profit?.source] || r.profit?.source || '—'}
+                      {r.rechargeFee
+                        ? `${r.rechargeFee.chain} ${r.rechargeFee.tokenSymbol}`
+                        : coinLabel(r.profit)}
+                    </td>
+                    <td className="mono nowrap" title={r.profit?.orderId || r.rechargeFee?.rechargeOrderId || undefined}>
+                      {r.profit?.orderId || (r.rechargeFee ? '充值入账' : '—')}
+                    </td>
+                    <td className="nowrap">
+                      {r.rechargeFee
+                        ? '充值到账'
+                        : SOURCE_LABEL[r.profit?.source] || r.profit?.source || '—'}
                     </td>
                     <td>{r.rate ? `${(Number(r.rate) * 100).toFixed(2)}%` : '—'}</td>
                     <td className="mono nowrap" style={{ color: 'var(--ok)' }}>
@@ -347,6 +359,32 @@ export function CommissionRecordsPage() {
             <span className="k">来源用户</span>
             <span className="v">{userLabel(sourceDetail.commission.fromUser)}</span>
 
+            {sourceDetail.rechargeFee ? (
+              <>
+                <span className="k">来源</span>
+                <span className="v">充值实际到账</span>
+                <span className="k">充值金额</span>
+                <span className="v mono">{fmtProfit(sourceDetail.rechargeFee.grossAmount)}</span>
+                <span className="k">手续费</span>
+                <span className="v mono">
+                  {fmtProfit(sourceDetail.rechargeFee.feeAmount)}（
+                  {(Number(sourceDetail.rechargeFee.feeRate) * 100).toFixed(2)}%）
+                </span>
+                <span className="k">实际到账</span>
+                <span className="v mono">{fmtProfit(sourceDetail.rechargeFee.creditedAmount)}</span>
+                <span className="k">链 / 币种</span>
+                <span className="v">
+                  {sourceDetail.rechargeFee.chain} / {sourceDetail.rechargeFee.tokenSymbol}
+                </span>
+                <span className="k">充值单号</span>
+                <span className="v mono">{sourceDetail.rechargeFee.rechargeOrderId}</span>
+                <span className="k">交易哈希</span>
+                <span className="v mono">{sourceDetail.rechargeFee.txHash || '—'}</span>
+              </>
+            ) : null}
+
+            {sourceDetail.profit ? (
+              <>
             <span className="k">平仓利润</span>
             <span
               className="v"
@@ -430,6 +468,8 @@ export function CommissionRecordsPage() {
                     </div>
                   ))}
                 </span>
+              </>
+            ) : null}
               </>
             ) : null}
 

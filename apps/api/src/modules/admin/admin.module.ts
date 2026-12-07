@@ -10,6 +10,8 @@ import { AdminRoleService } from './admin-role.service';
 import { AdminsAdminController, UsersAdminController } from './users-admin.controller';
 import { CommissionController } from './commission.controller';
 import { CommissionService } from './commission.service';
+import { DepositFeeController } from './deposit-fee.controller';
+import { DepositFeeService } from './deposit-fee.service';
 import { PointCardController } from './pointcard.controller';
 import { PointCardService } from './pointcard.service';
 import { WithdrawAdminController } from './withdraw.controller';
@@ -29,6 +31,7 @@ import { jwtModuleAsync } from '../../common/jwt-register';
     AdminsAdminController,
     AdminRolesController,
     CommissionController,
+    DepositFeeController,
     PointCardController,
     WithdrawAdminController,
     WalletAdminController,
@@ -41,6 +44,7 @@ import { jwtModuleAsync } from '../../common/jwt-register';
     AdminTotpService,
     AdminRoleService,
     CommissionService,
+    DepositFeeService,
     PointCardService,
     WithdrawService,
     ChainPayoutService,

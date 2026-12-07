@@ -5,7 +5,7 @@
 # 必填：-ApiBase -AppName -PackageName
 # 可选：-Icon -ExpoToken -sw -Profile -GhToken（私有仓才需要）
 #
-#   Set-ExecutionPolicy Bypass -Scope Process -Force; $d = Join-Path $env:TEMP 'fo-app.ps1'; irm 'https://raw.githubusercontent.com/sg756/fo/main/scripts/mobile/remote-one-click.ps1' -OutFile $d; & $d -ApiBase 'http://服务器IP/api' -AppName '你的应用名' -PackageName 'com.example.app'
+#   Set-ExecutionPolicy Bypass -Scope Process -Force; $d = Join-Path $env:TEMP 'fo-app.ps1'; irm 'https://raw.githubusercontent.com/sg756/fo/main/scripts/mobile/remote-one-click.ps1' -OutFile $d; & $d -ApiBase 'http://这台Nginx的IP:端口/api' -AppName '你的应用名' -PackageName 'com.example.app'
 # =============================================================================
 
 param(
@@ -33,15 +33,15 @@ $ProgressPreference = "SilentlyContinue"
 
 function Show-RemoteUsage {
   Write-Host "空机器一条命令（必填三个，缺一个就退出）：" -ForegroundColor Yellow
-  Write-Host "  Set-ExecutionPolicy Bypass -Scope Process -Force; `$d = Join-Path `$env:TEMP 'fo-app.ps1'; irm 'https://raw.githubusercontent.com/sg756/fo/main/scripts/mobile/remote-one-click.ps1' -OutFile `$d; & `$d -ApiBase 'http://服务器IP/api' -AppName '你的应用名' -PackageName 'com.example.app'"
-  Write-Host "接口地址用 -ApiBase，每次打包可以改成当时的服务器。"
+  Write-Host "  Set-ExecutionPolicy Bypass -Scope Process -Force; `$d = Join-Path `$env:TEMP 'fo-app.ps1'; irm 'https://raw.githubusercontent.com/sg756/fo/main/scripts/mobile/remote-one-click.ps1' -OutFile `$d; & `$d -ApiBase 'http://这台Nginx的IP:端口/api' -AppName '你的应用名' -PackageName 'com.example.app'"
+  Write-Host "接口地址用 -ApiBase，与 H5 相同：http://这台Nginx的IP:端口/api。手机不直连后台。"
   Write-Host "换 Expo 账号只在这一次加 -sw，下次不要加。私有仓再加 -GhToken '你的PAT'。"
 }
 
 function Test-RemoteParams {
   if ($Action -ne "build") { return }
   $missing = @()
-  if (-not $ApiBase -or -not $ApiBase.Trim()) { $missing += "-ApiBase      接口地址，例 http://服务器IP/api" }
+  if (-not $ApiBase -or -not $ApiBase.Trim()) { $missing += "-ApiBase      与 H5 相同，例 http://这台Nginx的IP:端口/api" }
   if (-not $AppName -or -not $AppName.Trim()) { $missing += "-AppName      应用名（桌面显示）" }
   if (-not $PackageName -or -not $PackageName.Trim()) { $missing += "-PackageName  安卓包名，例 com.example.app" }
   if ($missing.Count -eq 0) { return }

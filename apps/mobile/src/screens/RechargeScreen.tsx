@@ -18,7 +18,7 @@ import { AccountApi, RechargeOrder } from '../api/endpoints';
 import { fmtAmount, fmtDateTime } from '../utils/format';
 import { useSafeRefresh } from '../hooks/useSafeRefresh';
 import { useTheme } from '../theme/ThemeContext';
-import { notify } from '../utils/notify';
+import { confirm, notify } from '../utils/notify';
 import type { RootStackParamList } from '../navigation/types';
 
 const STATUS_LABEL: Record<string, string> = {
@@ -42,6 +42,8 @@ export function RechargeScreen() {
   const [networkName, setNetworkName] = useState('');
   const [loading, setLoading] = useState(true);
   const [orders, setOrders] = useState<RechargeOrder[]>([]);
+  const [commission, setCommission] = useState<string | null>(null);
+  const [transferring, setTransferring] = useState(false);
 
   const network = networks[netIdx];
   const singleNetwork = networks.length <= 1;
@@ -55,7 +57,20 @@ export function RechargeScreen() {
     }
   }, []);
 
-  const { refreshing, onRefresh } = useSafeRefresh(loadOrders);
+  const loadCommission = useCallback(async () => {
+    try {
+      const card = await AccountApi.pointCard();
+      setCommission(String(card.withdrawable ?? card.commissionBalance ?? '0'));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const reload = useCallback(async () => {
+    await Promise.all([loadOrders(), loadCommission()]);
+  }, [loadOrders, loadCommission]);
+
+  const { refreshing, onRefresh } = useSafeRefresh(reload);
 
   useEffect(() => {
     AccountApi.depositNetworks()
@@ -91,9 +106,39 @@ export function RechargeScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      loadOrders();
-    }, [loadOrders]),
+      void reload();
+    }, [reload]),
   );
+
+  const commissionNum = Number(commission ?? 0);
+  const canTransfer = Number.isFinite(commissionNum) && commissionNum > 0 && !transferring;
+
+  const doTransfer = async () => {
+    if (transferring) return;
+    setTransferring(true);
+    try {
+      const res = await AccountApi.transferCommission();
+      setCommission(res.commissionBalance);
+      notify('划拨成功', `已将 ${fmtAmount(res.amount)} 划入点卡`);
+    } catch (e: any) {
+      notify('划拨失败', e?.message || '请稍后重试');
+    } finally {
+      setTransferring(false);
+    }
+  };
+
+  const onTransfer = () => {
+    if (transferring || commission == null) return;
+    if (!Number.isFinite(commissionNum) || commissionNum <= 0) {
+      notify('划拨失败', '佣金不足，无法划拨');
+      return;
+    }
+    confirm('划拨', '是否把佣金充值到点卡中', {
+      onConfirm: () => {
+        void doTransfer();
+      },
+    });
+  };
 
   const toggleNet = () => {
     if (openNet) {
@@ -125,6 +170,31 @@ export function RechargeScreen() {
           />
         }
       >
+        <View style={[styles.shareCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: theme.textSecondary, fontSize: 12 }}>佣金分润</Text>
+            <Text style={{ color: theme.text, fontWeight: '700', fontSize: 20, marginTop: 4 }}>
+              {commission == null ? '—' : fmtAmount(commission)}
+            </Text>
+          </View>
+          <Pressable
+            onPress={onTransfer}
+            disabled={transferring}
+            style={[
+              styles.transferBtn,
+              { backgroundColor: canTransfer ? theme.primary : theme.border },
+            ]}
+          >
+            {transferring ? (
+              <ActivityIndicator color={canTransfer ? '#fff' : theme.textSecondary} />
+            ) : (
+              <Text style={{ color: canTransfer ? '#fff' : theme.textSecondary, fontWeight: '700' }}>
+                划拨
+              </Text>
+            )}
+          </Pressable>
+        </View>
+
         {singleNetwork ? (
           <View style={[styles.netBadge, { backgroundColor: theme.card, borderColor: theme.border }]}>
             <Text style={{ color: theme.textSecondary, fontSize: 12 }}>充值网络</Text>
@@ -239,6 +309,23 @@ export function RechargeScreen() {
 }
 
 const styles = StyleSheet.create({
+  shareCard: {
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  transferBtn: {
+    minWidth: 72,
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   netBadge: {
     borderWidth: 1,
     borderRadius: 12,

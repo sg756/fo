@@ -49,6 +49,7 @@ export function MyWalletScreen() {
 
   const totalDeposit = Number(card?.rechargeTotal ?? 0);
   const totalCommission = Number(card?.commissionTotal ?? 0);
+  const lockedCommission = Number(card?.commissionFrozen ?? 0);
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
@@ -77,15 +78,10 @@ export function MyWalletScreen() {
               ) : null}
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={{ color: theme.textSecondary, fontSize: 12 }}>可提佣金</Text>
+              <Text style={{ color: theme.textSecondary, fontSize: 12 }}>可领佣金</Text>
               <Text style={{ color: theme.text, fontSize: 22, fontWeight: '800', marginTop: 6 }}>
                 {loading ? '—' : fmtAmount(card?.withdrawable ?? card?.commissionBalance)}
               </Text>
-              {Number(card?.commissionFrozen) > 0 ? (
-                <Text style={{ color: theme.warning, fontSize: 12, marginTop: 4 }}>
-                  提现锁定 {fmtAmount(card?.commissionFrozen)}
-                </Text>
-              ) : null}
             </View>
           </View>
           <View style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
@@ -100,6 +96,12 @@ export function MyWalletScreen() {
 
         <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
           <Stat theme={theme} label="累计佣金" value={fmtAmount(totalCommission)} />
+          <Stat
+            theme={theme}
+            label="提现锁定"
+            value={fmtAmount(lockedCommission)}
+            accent={lockedCommission > 0}
+          />
           <Stat theme={theme} label="累计充值" value={fmtAmount(totalDeposit)} />
         </View>
 
@@ -158,11 +160,23 @@ export function MyWalletScreen() {
   );
 }
 
-function Stat({ theme, label, value }: { theme: ReturnType<typeof useTheme>['theme']; label: string; value: string }) {
+function Stat({
+  theme,
+  label,
+  value,
+  accent,
+}: {
+  theme: ReturnType<typeof useTheme>['theme'];
+  label: string;
+  value: string;
+  accent?: boolean;
+}) {
   return (
     <View style={[styles.stat, { backgroundColor: theme.card, borderColor: theme.border }]}>
       <Text style={{ color: theme.textSecondary, fontSize: 12 }}>{label}</Text>
-      <Text style={{ color: theme.text, fontWeight: '700', marginTop: 6 }}>{value} USDT</Text>
+      <Text style={{ color: accent ? theme.warning : theme.text, fontWeight: '700', marginTop: 6 }}>
+        {value} USDT
+      </Text>
     </View>
   );
 }

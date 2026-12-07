@@ -89,12 +89,6 @@ export function DashboardPage() {
           to="/withdraws?status=PENDING"
         />
         <Stat label="待处理充值" value={n.pendingRecharges} accent={n.pendingRecharges ? 'orange' : undefined} />
-        <Stat
-          label="待结算利润"
-          value={n.unsettledProfits}
-          accent={n.unsettledProfits ? 'orange' : undefined}
-          to="/reconcile?issues=1"
-        />
         <Stat label="撤单失败" value={n.cancelFailed} accent={n.cancelFailed ? 'red' : undefined} to="/trade/order-logs?status=CANCEL_FAILED" />
       </div>
 
@@ -117,24 +111,31 @@ export function DashboardPage() {
         <Stat label="成交成功率" value={f.successRate != null ? `${f.successRate}%` : '—'} />
       </div>
 
-      <h3>资金 (USDT)</h3>
+      <h3>点卡 (USDT)</h3>
       <div className="grid">
         <Stat label="点卡总余额" value={money(funds.pointBalance)} />
         <Stat label="点卡冻结" value={money(funds.pointFrozen)} />
-        <Stat label="今日充值入账" value={money(funds.rechargeToday)} accent="green" />
-        <Stat label="累计充值入账" value={money(funds.rechargeTotal)} />
-        <Stat label="累计已结算提现" value={money(funds.withdrawSettled)} />
+        <Stat label="今日充值点卡" value={money(funds.rechargePointToday)} accent="green" />
+        <Stat label="累计充值点卡" value={money(funds.rechargePointTotal)} accent="green" />
+        <Stat label="今日消耗点卡" value={money(funds.closeTakeToday)} accent={funds.closeTakeToday ? 'red' : undefined} />
+        <Stat label="用户平仓消耗点卡" value={money(funds.closeTakeTotal)} accent={funds.closeTakeTotal ? 'red' : undefined} />
       </div>
 
-      <h3>利润与佣金 (USDT)</h3>
+      <h3>平仓利润 (USDT)</h3>
       <div className="grid">
-        <Stat label="今日平仓利润" value={money(p.today)} accent={Number(p.today) >= 0 ? 'green' : 'red'} />
-        <Stat label="累计平仓利润" value={money(p.total)} accent={Number(p.total) >= 0 ? 'green' : 'red'} />
-        <Stat label="累计佣金合计" value={money(p.commissionTotal)} />
-        <Stat label="累计用户佣金" value={money(p.commissionUserTotal)} />
-        <Stat label="累计平台佣金" value={money(p.commissionPlatformTotal)} />
-        <Stat label="待结算利润笔数" value={p.unsettledCount} />
-        <Stat label="待结算利润金额" value={money(p.unsettledAmount)} accent={p.unsettledAmount ? 'orange' : undefined} />
+        <Stat label="今日用户平仓利润" value={money(p.today)} accent={Number(p.today) >= 0 ? 'green' : 'red'} />
+        <Stat label="累计用户平仓利润" value={money(p.total)} accent={Number(p.total) >= 0 ? 'green' : 'red'} />
+      </div>
+
+      <h3>分润 (USDT)</h3>
+      <div className="grid">
+        <Stat label="用户充值分润" value={money(p.commissionUserTotal)} />
+        <Stat label="累计已结算提现" value={money(funds.withdrawSettled)} />
+        <Stat
+          label="平台利润"
+          value={money(p.platformProfit)}
+          accent={Number(p.platformProfit) >= 0 ? 'green' : 'red'}
+        />
       </div>
     </div>
   );

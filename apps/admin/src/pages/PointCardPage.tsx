@@ -9,11 +9,12 @@ import { normalizePaged, usePager } from '../hooks/usePager';
 const TX_LABEL: Record<string, string> = {
   RECHARGE: '充值',
   COMMISSION: '佣金入账',
-  SHARE_DEDUCT: '分润扣减',
+  SHARE_DEDUCT: '平仓抽成',
   WITHDRAW: '提现',
   WITHDRAW_REFUND: '提现退回',
   TRADE_PNL: '平仓获利',
   ADJUST: '人工调整',
+  COMMISSION_TRANSFER: '划拨',
 };
 
 const RECHARGE_STATUS: Record<string, string> = {
@@ -302,7 +303,9 @@ export function PointCardPage() {
           {tab === 'txs' ? (
             <select value={txType} onChange={(e) => setTxType(e.target.value)}>
               <option value="">全部类型</option>
-              {Object.entries(TX_LABEL).map(([k, v]) => (
+              {Object.entries(TX_LABEL)
+                .filter(([k]) => k !== 'TRADE_PNL')
+                .map(([k, v]) => (
                 <option key={k} value={k}>
                   {v}
                 </option>

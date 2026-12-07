@@ -7,6 +7,7 @@ h5-nginx/ · 单独安装 H5（Nginx）
 公共包里的请求地址是占位 http://API_BASE/api，打包时不知道用户的服务器。
 用户执行命令时自己填地址。脚本下载解压后，把编译文件里的占位改成
 http://这台Nginx的IP:监听端口/api 。Nginx 再把 /api 转到命令里填的后台。
+Android 打包的 -ApiBase 填同一个地址。
 
 另一台机器（监听 80，反代到后台）：
   curl -fsSL https://raw.githubusercontent.com/sg756/fo/main/scripts/h5-nginx/remote-install.sh \

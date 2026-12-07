@@ -31,15 +31,15 @@ export class DashboardController {
       failedFollows,
       cancelFailed,
       pointAgg,
-      rechargeTodayAgg,
-      rechargeTotalAgg,
+      rechargePointTodayAgg,
+      rechargePointTotalAgg,
+      closeTakeTodayAgg,
+      closeTakeTotalAgg,
       withdrawSettledAgg,
-      commissionAgg,
       commissionUserAgg,
-      commissionPlatformAgg,
+      rechargeGrossAgg,
       profitTotalAgg,
       profitTodayAgg,
-      unsettledAgg,
       followCfgRows,
       globalTpl,
     ] = await Promise.all([
@@ -59,25 +59,32 @@ export class DashboardController {
         where: { user: { isPlatform: false } },
         _sum: { balance: true, frozen: true },
       }),
-      this.prisma.rechargeOrder.aggregate({
-        where: { status: 'CREDITED', createdAt: { gte: startOfToday } },
+      this.prisma.pointCardTx.aggregate({
+        where: { type: 'RECHARGE', createdAt: { gte: startOfToday }, user: { isPlatform: false } },
         _sum: { amount: true },
       }),
-      this.prisma.rechargeOrder.aggregate({
-        where: { status: 'CREDITED' },
+      this.prisma.pointCardTx.aggregate({
+        where: { type: 'RECHARGE', user: { isPlatform: false } },
+        _sum: { amount: true },
+      }),
+      this.prisma.pointCardTx.aggregate({
+        where: { type: 'SHARE_DEDUCT', createdAt: { gte: startOfToday }, user: { isPlatform: false } },
+        _sum: { amount: true },
+      }),
+      this.prisma.pointCardTx.aggregate({
+        where: { type: 'SHARE_DEDUCT', user: { isPlatform: false } },
         _sum: { amount: true },
       }),
       this.prisma.withdrawRequest.aggregate({
         where: { status: 'SETTLED' },
         _sum: { amount: true },
       }),
-      this.prisma.commissionRecord.aggregate({ _sum: { amount: true } }),
       this.prisma.commissionRecord.aggregate({
-        where: { level: { in: ['DIRECT', 'INDIRECT'] } },
+        where: { level: { in: ['DIRECT', 'INDIRECT'] }, rechargeFeeId: { not: null } },
         _sum: { amount: true },
       }),
-      this.prisma.commissionRecord.aggregate({
-        where: { level: 'PLATFORM' },
+      this.prisma.rechargeOrder.aggregate({
+        where: { status: 'CREDITED', user: { isPlatform: false } },
         _sum: { amount: true },
       }),
       this.prisma.profitRecord.aggregate({ _sum: { profit: true } }),
@@ -85,13 +92,8 @@ export class DashboardController {
         where: { closedAt: { gte: startOfToday } },
         _sum: { profit: true },
       }),
-      this.prisma.profitRecord.aggregate({
-        where: { settled: false, profit: { gt: 0 } },
-        _sum: { profit: true },
-        _count: { _all: true },
-      }),
       this.prisma.systemConfig.findMany({
-        where: { key: { in: ['follow_global_applied', 'follow_user_custom_template'] } },
+        where: { key: { in: ['follow_global_applied', 'follow_user_custom_template', 'follow_ladder_template_id'] } },
         select: { key: true, value: true },
       }),
       this.prisma.followTemplate.findFirst({
@@ -113,6 +115,7 @@ export class DashboardController {
     };
     const globalApplied = flagOn('follow_global_applied');
     const userCustomEnabled = flagOn('follow_user_custom_template');
+    const ladderApplied = !!String(followCfgRows.find((r) => r.key === 'follow_ladder_template_id')?.value || '').trim();
     const globalReady = !!globalTpl && globalApplied;
 
     return {
@@ -121,7 +124,6 @@ export class DashboardController {
         todayRegistrations,
         pendingWithdraws,
         pendingRecharges,
-        unsettledProfits: unsettledAgg._count._all,
         cancelFailed,
       },
       users: {
@@ -142,25 +144,30 @@ export class DashboardController {
       funds: {
         pointBalance: num(pointAgg._sum.balance),
         pointFrozen: num(pointAgg._sum.frozen),
-        rechargeToday: num(rechargeTodayAgg._sum.amount),
-        rechargeTotal: num(rechargeTotalAgg._sum.amount),
+        /** 充值实际入点卡。平仓抽成从同一张点卡扣 */
+        rechargePointToday: num(rechargePointTodayAgg._sum.amount),
+        rechargePointTotal: num(rechargePointTotalAgg._sum.amount),
+        /** 流水为负数，展示成扣下的正数 */
+        closeTakeToday: Math.abs(num(closeTakeTodayAgg._sum.amount)),
+        closeTakeTotal: Math.abs(num(closeTakeTotalAgg._sum.amount)),
         withdrawSettled: num(withdrawSettledAgg._sum.amount),
       },
       profit: {
         total: num(profitTotalAgg._sum.profit),
         today: num(profitTodayAgg._sum.profit),
-        commissionTotal: num(commissionAgg._sum.amount),
-        /** 直推+间推（普通用户） */
+        /** 直推+间推，来自充值分润，不含平台 */
         commissionUserTotal: num(commissionUserAgg._sum.amount),
-        /** 平台档 */
-        commissionPlatformTotal: num(commissionPlatformAgg._sum.amount),
-        unsettledCount: unsettledAgg._count._all,
-        unsettledAmount: num(unsettledAgg._sum.profit),
+        /**
+         * 已入账充值总额（用户打进来的金额，含手续费）减去用户充值分润。
+         * 点卡不能提现，不再扣点卡余额；平仓消耗来自这些充值，不再加一次。
+         */
+        platformProfit:
+          num(rechargeGrossAgg._sum.amount) - num(commissionUserAgg._sum.amount),
       },
       stats: { activeUsers },
       followTemplate: {
         /** 全局模板已创建并应用，或已勾选用户自选模板 */
-        ready: globalReady || userCustomEnabled,
+        ready: globalReady || userCustomEnabled || ladderApplied,
         globalCreated: !!globalTpl,
         globalName: globalTpl?.name ?? null,
         globalApplied,

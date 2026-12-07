@@ -221,9 +221,15 @@ class UpsertFollowTemplateDto {
   @IsNumber() @Min(0) maxPrincipal: number;
   /** 最少投入总本金（开仓倍数分子，须大于 0） */
   @IsOptional() @IsNumber() @Min(0) minInvestAmount?: number;
+  /** 首仓占自己合约账户 USDT 的百分比。0 表示开仓仍用开仓倍数 */
+  @IsOptional() @IsNumber() @Min(0) firstOrderPct?: number;
+  /** 补仓倍率，按顺序。第 1 个是第一次补仓 */
+  @IsOptional() @IsArray() addRules?: { multiplier?: number }[];
   @IsOptional() @IsBoolean() active?: boolean;
-  /** 设为全系统唯一的全局模板 */
+  /** 设为全系统唯一的全局模板。账户比例模板不能设为这种全局模板 */
   @IsOptional() @IsBoolean() isGlobal?: boolean;
+  /** RATIO=开仓倍数；LADDER=账户比例补仓 */
+  @IsOptional() @IsIn(['RATIO', 'LADDER']) ruleKind?: 'RATIO' | 'LADDER';
   @IsOptional() @IsString() remark?: string;
 }
 
@@ -1029,6 +1035,7 @@ export class TradeAdminController {
           select: { accountGid: true, accountName: true },
           orderBy: { accountName: 'asc' },
         },
+        addRules: { select: { sort: true, multiplier: true }, orderBy: { sort: 'asc' } },
       },
     });
     const policy = await this.trade.followTemplatePolicy();
@@ -1037,6 +1044,8 @@ export class TradeAdminController {
       total: items.length,
       globalApplied: policy.globalApplied,
       userCustomEnabled: policy.userCustomEnabled,
+      ladderApplied: policy.ladderApplied,
+      ladderTemplateId: policy.ladderTemplate?.id ?? null,
     };
   }
 
@@ -1050,11 +1059,14 @@ export class TradeAdminController {
     minInvestAmount: unknown;
     active: boolean;
     isGlobal: boolean;
+    firstOrderPct?: unknown;
+    ruleKind?: string | null;
     remark: string | null;
     createdAt: Date;
     updatedAt: Date;
     exchanges: { exchange: Exchange }[];
     accounts: { accountGid: string; accountName: string | null }[];
+    addRules?: { sort: number; multiplier: unknown }[];
   }) {
     return {
       id: t.id,
@@ -1069,6 +1081,12 @@ export class TradeAdminController {
       unitAmount: Number(t.unitAmount),
       maxPrincipal: Number(t.maxPrincipal),
       minInvestAmount: Number(t.minInvestAmount),
+      firstOrderPct: Number(t.firstOrderPct ?? 0),
+      ruleKind: t.ruleKind === 'LADDER' ? 'LADDER' : 'RATIO',
+      addRules: (t.addRules || [])
+        .slice()
+        .sort((a, b) => a.sort - b.sort)
+        .map((r) => ({ sort: r.sort, multiplier: Number(r.multiplier) })),
       active: t.active,
       isGlobal: t.isGlobal,
       remark: t.remark,
@@ -1104,21 +1122,46 @@ export class TradeAdminController {
     if (!allAccounts && accountMap.size === 0) {
       throw new BadRequestException('请选择交易账户，或选择全部账户');
     }
-    if (!Number.isFinite(dto.unitAmount) || dto.unitAmount < 0) {
+    const ruleKind = dto.ruleKind === 'LADDER' ? 'LADDER' : 'RATIO';
+    if (ruleKind === 'RATIO' && (!Number.isFinite(dto.unitAmount) || dto.unitAmount < 0)) {
       throw new BadRequestException('单笔最小金额无效');
     }
-    if (!Number.isFinite(dto.maxPrincipal) || dto.maxPrincipal <= 0) {
-      throw new BadRequestException('比例基准本金无效');
-    }
-    const minInvest = Number(dto.minInvestAmount ?? 0);
-    if (!Number.isFinite(minInvest) || minInvest <= 0) {
-      throw new BadRequestException('最少投入总本金须大于 0，用于计算开仓倍数');
-    }
-    if (dto.maxPrincipal > 0 && dto.unitAmount > dto.maxPrincipal) {
-      throw new BadRequestException('单笔最小金额不能大于比例基准本金');
-    }
-    const isGlobal = dto.isGlobal === true;
+    const isGlobal = ruleKind === 'LADDER' ? false : dto.isGlobal === true;
     await this.trade.assertGlobalTemplateMark(dto.id, isGlobal);
+    let maxPrincipal = Number(dto.maxPrincipal);
+    let minInvest = Number(dto.minInvestAmount ?? 0);
+    let firstOrderPct = Number(dto.firstOrderPct ?? 0);
+    if (ruleKind === 'RATIO') {
+      firstOrderPct = 0;
+      if (!Number.isFinite(maxPrincipal) || maxPrincipal <= 0) {
+        throw new BadRequestException('比例基准本金无效');
+      }
+      if (!Number.isFinite(minInvest) || minInvest <= 0) {
+        throw new BadRequestException('最少投入总本金须大于 0，用于计算开仓倍数');
+      }
+      if (maxPrincipal > 0 && dto.unitAmount > maxPrincipal) {
+        throw new BadRequestException('单笔最小金额不能大于比例基准本金');
+      }
+    } else {
+      maxPrincipal = 0;
+      minInvest = 0;
+      if (!Number.isFinite(firstOrderPct) || firstOrderPct <= 0 || firstOrderPct > 100) {
+        throw new BadRequestException('首仓比例须大于 0 且不超过 100%');
+      }
+    }
+    const addMultipliers: number[] = [];
+    if (ruleKind === 'LADDER') {
+      for (const rule of dto.addRules || []) {
+        const m = Number(rule?.multiplier);
+        if (!Number.isFinite(m) || m < 0 || m > 100) {
+          throw new BadRequestException('补仓倍率须在 0～100，0 表示这次不补');
+        }
+        addMultipliers.push(m);
+      }
+      if (addMultipliers.length > 40) {
+        throw new BadRequestException('补仓规则最多 40 条');
+      }
+    }
 
     if (!allAccounts) {
       const live = await this.trade.liveMiddlewareAccounts();
@@ -1140,9 +1183,11 @@ export class TradeAdminController {
       name,
       allExchanges,
       allAccounts,
-      unitAmount: dto.unitAmount,
-      maxPrincipal: dto.maxPrincipal,
+      unitAmount: ruleKind === 'LADDER' ? 0 : dto.unitAmount,
+      maxPrincipal,
       minInvestAmount: minInvest,
+      firstOrderPct,
+      ruleKind,
       active: dto.active ?? true,
       isGlobal,
       remark: dto.remark?.trim() || null,
@@ -1153,12 +1198,25 @@ export class TradeAdminController {
       if (dto.id) {
         const old = await tx.followTemplate.findUnique({ where: { id: dto.id } });
         if (!old) throw new NotFoundException('模板不存在');
+        if ((old.ruleKind || 'RATIO') !== ruleKind) {
+          throw new BadRequestException('开仓倍数模板和账户比例模板不能互相改，请另外新建');
+        }
         saved = await tx.followTemplate.update({ where: { id: dto.id }, data });
       } else {
         saved = await tx.followTemplate.create({ data });
       }
       await tx.followTemplateExchange.deleteMany({ where: { templateId: saved.id } });
       await tx.followTemplateAccount.deleteMany({ where: { templateId: saved.id } });
+      await tx.followTemplateAddRule.deleteMany({ where: { templateId: saved.id } });
+      if (addMultipliers.length) {
+        await tx.followTemplateAddRule.createMany({
+          data: addMultipliers.map((multiplier, i) => ({
+            templateId: saved.id,
+            sort: i + 1,
+            multiplier,
+          })),
+        });
+      }
       if (exchanges.length) {
         await tx.followTemplateExchange.createMany({
           data: exchanges.map((exchange) => ({ templateId: saved.id, exchange })),
@@ -1187,6 +1245,7 @@ export class TradeAdminController {
             select: { accountGid: true, accountName: true },
             orderBy: { accountName: 'asc' },
           },
+          addRules: { select: { sort: true, multiplier: true }, orderBy: { sort: 'asc' } },
         },
       });
     });
@@ -1205,6 +1264,8 @@ export class TradeAdminController {
         unitAmount: Number(row.unitAmount),
         maxPrincipal: Number(row.maxPrincipal),
         minInvestAmount: Number(row.minInvestAmount),
+        firstOrderPct: Number(row.firstOrderPct),
+        addRules: row.addRules.map((r) => Number(r.multiplier)),
         active: row.active,
       },
     });
@@ -1221,6 +1282,7 @@ export class TradeAdminController {
     });
     if (!old) throw new NotFoundException('模板不存在');
     if (old.isGlobal) await this.trade.assertGlobalTemplateMark(old.id, false);
+    await this.trade.clearLadderTemplateIf(id);
     await this.prisma.followTemplate.delete({ where: { id } });
     await this.audit.log({
       actorId,
@@ -1243,6 +1305,34 @@ export class TradeAdminController {
     await this.audit.log({
       actorId,
       action: 'FOLLOW_TEMPLATE_APPLY',
+      targetType: 'FollowTemplate',
+      targetId: id,
+      detail: res,
+    });
+    return res;
+  }
+
+  /** 应用账户比例模板。会取消开仓倍数全局模板和用户自选。 */
+  @Post('follow-templates/:id/apply-ladder')
+  async applyLadderTemplate(@Param('id') id: string, @CurrentUser('sub') actorId: string) {
+    const res = await this.trade.applyLadderTemplate(id);
+    await this.audit.log({
+      actorId,
+      action: 'FOLLOW_TEMPLATE_APPLY_LADDER',
+      targetType: 'FollowTemplate',
+      targetId: id,
+      detail: res,
+    });
+    return res;
+  }
+
+  /** 取消账户比例模板。不会自动改回开仓倍数模板。 */
+  @Post('follow-templates/:id/cancel-ladder')
+  async cancelLadderTemplate(@Param('id') id: string, @CurrentUser('sub') actorId: string) {
+    const res = await this.trade.cancelLadderTemplate(id);
+    await this.audit.log({
+      actorId,
+      action: 'FOLLOW_TEMPLATE_CANCEL_LADDER',
       targetType: 'FollowTemplate',
       targetId: id,
       detail: res,
@@ -1455,8 +1545,8 @@ export class TradeAdminController {
   }
 
   /**
-   * 总览跟踪数据：挂单日志（已结束）+ 平仓利润 + 佣金记录。
-   * 1m / 3m 只删该时间点之前的；all 全删。未结束挂单保留。不改点卡余额。
+   * 总览跟踪数据：挂单日志（已结束）+ 平仓利润 + 佣金记录 + 充值手续费记录。
+   * 1m / 3m 只删该时间点之前的；all 全删。未结束挂单保留。不改点卡余额，不删充值单。
    */
   @Post('stats-reset')
   async resetTrackingStats(
@@ -1480,18 +1570,22 @@ export class TradeAdminController {
       ...(before ? { createdAt: before } : {}),
     };
     const profitWhere = before ? { closedAt: before } : {};
+    const feeWhere = before ? { createdAt: before } : {};
+    const commissionWhere: Prisma.CommissionRecordWhereInput = before
+      ? { OR: [{ profit: { closedAt: before } }, { rechargeFee: { createdAt: before } }] }
+      : {};
 
-    const [logs, profits, commissions] = await Promise.all([
+    const [logs, profits, commissions, fees] = await Promise.all([
       this.prisma.signalFollowLog.count({ where: finishedLog }),
       this.prisma.profitRecord.count({ where: profitWhere }),
-      this.prisma.commissionRecord.count({
-        where: before ? { profit: { closedAt: before } } : {},
-      }),
+      this.prisma.commissionRecord.count({ where: commissionWhere }),
+      this.prisma.rechargeFee.count({ where: feeWhere }),
     ]);
 
     const commissionDeleted = await this.prisma.commissionRecord.deleteMany({
-      where: before ? { profit: { closedAt: before } } : {},
+      where: commissionWhere,
     });
+    const feeDeleted = await this.prisma.rechargeFee.deleteMany({ where: feeWhere });
     const profitDeleted = await this.prisma.profitRecord.deleteMany({ where: profitWhere });
     await this.prisma.followFillSlice.deleteMany({
       where: { followLog: finishedLog },
@@ -1506,8 +1600,9 @@ export class TradeAdminController {
         logs: logDeleted.count,
         profits: profitDeleted.count,
         commissions: commissionDeleted.count,
+        fees: feeDeleted.count,
       },
-      matched: { logs, profits, commissions },
+      matched: { logs, profits, commissions, fees },
     };
     await this.audit.log({
       actorId,
