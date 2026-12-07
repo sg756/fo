@@ -170,7 +170,7 @@ fi
 
 SITE_API="http://${FO_SITE_HOST}:${FO_LISTEN_PORT}/api"
 echo "==> 把编译文件里的请求地址改成 ${SITE_API}"
-mapfile -t old_urls < <(grep -R -h -o -E --binary-files=without-match 'https?://[^"[:space:]]+/api' "${WEB_ROOT}" | grep -v '://exp.host/' | sort -u || true)
+mapfile -t old_urls < <(grep -R -h -o -E --binary-files=without-match 'https?://[^"'\''[:space:]]+/api' "${WEB_ROOT}" | grep -v '://exp.host/' | sort -u || true)
 if [[ ${#old_urls[@]} -eq 0 ]]; then
   echo "编译文件里找不到写死的请求地址（http://某地址/api）。" >&2
   exit 1
@@ -184,7 +184,7 @@ for old in "${old_urls[@]}"; do
     sed -i "s#${old}#${SITE_API}#g" "$f"
   done
 done
-if grep -R -h -o -E --binary-files=without-match 'https?://[^"[:space:]]+/api' "${WEB_ROOT}" | grep -v '://exp.host/' | grep -v -F "${SITE_API}" | grep -q .; then
+if grep -R -h -o -E --binary-files=without-match 'https?://[^"'\''[:space:]]+/api' "${WEB_ROOT}" | grep -v '://exp.host/' | grep -v -F "${SITE_API}" | grep -q .; then
   echo "编译文件里的请求地址没有改完。" >&2
   exit 1
 fi

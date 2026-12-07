@@ -35,9 +35,11 @@ EOF
 cat > "${endpoint}" <<'EOF'
 /**
  * H5 发布包占位。安装脚本在编译文件里把 http://API_BASE/api 换成这台 Nginx 的地址。
+ * 只写一份地址。两份相同字符串挨在一起时，安装脚本会把中间的变量名一起换掉，网页取值变成未定义的 n。
  */
-export const PACKAGED_API_BASE = 'http://API_BASE/api';
-export const PACKAGED_WEB_API_BASE = 'http://API_BASE/api';
+const packagedBase = 'http://API_BASE/api';
+export const PACKAGED_API_BASE = packagedBase;
+export const PACKAGED_WEB_API_BASE = packagedBase;
 EOF
 
 npm ci
