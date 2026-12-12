@@ -1,7 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Contract, FetchRequest, JsonRpcProvider, getAddress, type Log } from 'ethers';
 import {
-  DEFAULT_POLL_MS,
   enrichRpcError,
   formatErrorRaw,
   isAccessBlockedError,
@@ -10,11 +9,15 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { DepositService } from './deposit.service';
 import { WalletService } from './wallet.service';
+import { DepositChainSettingsService } from './deposit-chain-settings.service';
 import {
   DEPOSIT_CHAINS,
   DepositChain,
   TRANSFER_TOPIC,
+  getDepositBanBackoffMaxMs,
+  getDepositScanMs,
   getEnabledDepositChains,
+  getPrimaryChain,
   getRpcUrl,
   isScanEnabled,
 } from './chain.config';
@@ -148,24 +151,18 @@ export class DepositScannerService implements OnModuleInit, OnModuleDestroy {
   /** 免费节点声明的日志窗口（块数）。比配置的补扫上限更短时，起点改到窗口内。 */
   private freeLogWindows = new Map<DepositChain, number>();
   private lastLagLogAt = new Map<DepositChain, number>();
-  private readonly pollMs = Math.max(30_000, Number(process.env.DEPOSIT_SCAN_MS || DEFAULT_POLL_MS));
 
   constructor(
     private prisma: PrismaService,
     private deposit: DepositService,
     private wallets: WalletService,
+    private chainSettings: DepositChainSettingsService,
   ) {}
 
-  onModuleInit() {
+  async onModuleInit() {
+    await this.chainSettings.refresh();
     this.logger.log(
-      `充值启用链: ${getEnabledDepositChains().join(',') || '(无)'}（DEPOSIT_ENABLED_CHAINS=${JSON.stringify(process.env.DEPOSIT_ENABLED_CHAINS || '')}）`,
-    );
-    if (!isScanEnabled()) {
-      this.logger.warn('DepositScanner 已禁用');
-      return;
-    }
-    this.logger.log(
-      `DepositScanner 已启动: 正常=${(this.pollMs / 1000).toFixed(0)}s, 封禁退避=优先响应头/RPC默认(可用 DEPOSIT_BAN_BACKOFF_MS)`,
+      `DepositScanner 已启动: 扫块=${isScanEnabled() ? '开' : '关'} 间隔=${(getDepositScanMs() / 1000).toFixed(0)}s 主链=${getPrimaryChain()} 开放=${getEnabledDepositChains().join(',') || '(无)'}`,
     );
     void this.loop();
   }
@@ -182,8 +179,9 @@ export class DepositScannerService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async loop() {
+    await this.chainSettings.refresh();
     await this.tick();
-    let wait = this.catchupSoon ? CATCHUP_WAIT_MS : this.pollMs;
+    let wait = this.catchupSoon ? CATCHUP_WAIT_MS : getDepositScanMs();
     this.catchupSoon = false;
     const now = Date.now();
     for (const until of this.chainBackoffUntil.values()) {
@@ -199,7 +197,7 @@ export class DepositScannerService implements OnModuleInit, OnModuleDestroy {
     return resolveBackoffMs(this.lastFail, {
       exchange: 'RPC',
       fallbackMs: depositFallback,
-      maxMs: Number(process.env.DEPOSIT_BAN_BACKOFF_MAX_MS || process.env.MARKET_BAN_BACKOFF_MAX_MS || 30 * 60_000),
+      maxMs: getDepositBanBackoffMaxMs(),
     });
   }
 
@@ -210,11 +208,7 @@ export class DepositScannerService implements OnModuleInit, OnModuleDestroy {
     this.running = true;
     let worst: ScanOutcome = 'ok';
     try {
-      try {
-        await this.wallets.backfillEnabledChainWallets();
-      } catch (e: any) {
-        this.logger.warn(`补齐托管地址失败，继续扫已有地址: ${e?.message || e}`);
-      }
+      // 开放链地址在注册 / 保存链配置时一次性建好，扫块只负责扫已有地址
       const now = Date.now();
       for (const chain of getEnabledDepositChains()) {
         const until = this.chainBackoffUntil.get(chain) || 0;

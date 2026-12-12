@@ -1088,6 +1088,27 @@ export const AdminApi = {
     return api(`/admin/deposit/scan${qs}`, { method: 'POST', body: {} });
   },
 
+  depositChainSettings: () =>
+    api<{
+      scanEnabled: boolean;
+      scanMs: number;
+      banBackoffMaxMs: number;
+      primary: string;
+      enabled: string[];
+      rpc: Record<string, string>;
+      defaults: Record<string, string>;
+      fromDb: boolean;
+    }>('/admin/deposit/chain-settings'),
+
+  saveDepositChainSettings: (body: {
+    scanEnabled: boolean;
+    scanMs: number;
+    banBackoffMaxMs: number;
+    primary: string;
+    enabled: string[];
+    rpc: Record<string, string>;
+  }) => api<any>('/admin/deposit/chain-settings', { method: 'PUT', body }),
+
   commissionRules: () => api<any[]>('/admin/commission/rules'),
   saveCommissionRule: (body: {
     id?: string;

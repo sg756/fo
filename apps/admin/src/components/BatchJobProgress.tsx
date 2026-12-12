@@ -9,6 +9,10 @@ type Props = {
   remaining: number;
   scanned?: number;
   totalWallets?: number;
+  /** 因补给钱包 Gas 不够而未打出的笔数（补 Gas 用） */
+  heldBack?: number;
+  /** 完成后的说明文案 */
+  message?: string | null;
 };
 
 function pct(n: number) {
@@ -25,6 +29,8 @@ export function BatchJobProgress({
   remaining,
   scanned = 0,
   totalWallets = 0,
+  heldBack = 0,
+  message,
 }: Props) {
   const scanning = phase === 'scan';
   const denom = scanning ? totalWallets : total;
@@ -48,6 +54,9 @@ export function BatchJobProgress({
   const left = scanning ? Math.max(0, (totalWallets || 0) - scanned) : remaining;
   const failShow = scanning ? 0 : failed;
 
+  const heldShow = scanning ? 0 : Math.max(0, Number(heldBack) || 0);
+  const showMessage = phase === 'done' && String(message || '').trim();
+
   return (
     <div style={{ fontSize: 12, lineHeight: 1.35, minWidth: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
@@ -60,6 +69,13 @@ export function BatchJobProgress({
           <span style={{ opacity: 0.35, margin: '0 6px' }}>|</span>
           失败{' '}
           <b style={{ color: failShow ? 'var(--danger, #dc2626)' : undefined }}>{failShow}</b>
+          {heldShow > 0 ? (
+            <>
+              <span style={{ opacity: 0.35, margin: '0 6px' }}>|</span>
+              Gas不够未补{' '}
+              <b style={{ color: 'var(--warn, #d97706)' }}>{heldShow}</b>
+            </>
+          ) : null}
         </span>
         <div
           style={{
@@ -107,6 +123,11 @@ export function BatchJobProgress({
           {!scanning && denom > 0 ? ` ${Math.round(barTotal)}%` : ''}
         </span>
       </div>
+      {showMessage ? (
+        <p className="hint" style={{ margin: '6px 0 0', whiteSpace: 'normal' }}>
+          {String(message).trim()}
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import {
   Contract,
+  FetchRequest,
   Interface,
   JsonRpcProvider,
   Wallet,
@@ -11,6 +12,15 @@ import {
   isAddress,
 } from 'ethers';
 import { DEPOSIT_CHAINS, DepositChain, getRpcUrl } from '../deposit/chain.config';
+
+/**
+ * 不要用 Number.toFixed(18)。4.99 会变成 4.990…213，比链上刚好 4.99 多出几百 wei，
+ * 余额检查就变成「4.99 < 4.99」。最多按 8 位小数截，再交给 parseUnits 补齐精度。
+ */
+function amountToUnits(amount: number, decimals: number): bigint {
+  const places = Math.min(Math.max(0, decimals), 8);
+  return parseUnits(amount.toFixed(places), decimals);
+}
 
 const ERC20_ABI = [
   'function balanceOf(address) view returns (uint256)',
@@ -80,9 +90,11 @@ export class ChainPayoutService {
     let p = this.providers.get(chain);
     if (!p) {
       const chainId = Number(this.expectedChainId(chain));
-      p = new JsonRpcProvider(getRpcUrl(DEPOSIT_CHAINS[chain]), chainId, {
-        staticNetwork: true,
-      });
+      const req = new FetchRequest(getRpcUrl(DEPOSIT_CHAINS[chain]));
+      // 429 只失败一次。ethers 默认重试十几次，免费节点的分钟额度会被这一下打光。
+      req.setThrottleParams({ maxAttempts: 1 });
+      req.retryFunc = async () => false;
+      p = new JsonRpcProvider(req, chainId, { staticNetwork: true });
       this.providers.set(chain, p);
     }
     return p;
@@ -468,11 +480,11 @@ export class ChainPayoutService {
     const cfg = DEPOSIT_CHAINS[chain];
     const wallet = new Wallet(params.privateKey, this.provider(chain));
     const contract = this.usdtContract(chain, wallet);
-    const units = parseUnits(amount.toFixed(cfg.decimals), cfg.decimals);
+    const units = amountToUnits(amount, cfg.decimals);
 
     const bal = await contract.balanceOf(wallet.address);
     if (bal < units) {
-      throw new Error(`USDT 余额不足: ${formatUnits(bal, cfg.decimals)} < ${amount}`);
+      throw new Error(`USDT 余额不足: ${formatUnits(bal, cfg.decimals)} < ${formatUnits(units, cfg.decimals)}`);
     }
 
     const est = await this.estimateTransferGasNative(
@@ -511,7 +523,7 @@ export class ChainPayoutService {
     const cfg = DEPOSIT_CHAINS[chain];
     const provider = this.provider(chain);
     const contract = this.usdtContract(chain, provider);
-    const units = parseUnits(Math.max(amount, 0.000001).toFixed(cfg.decimals), cfg.decimals);
+    const units = amountToUnits(Math.max(amount, 0.000001), cfg.decimals);
     let gasPrice = gasPriceHint && gasPriceHint > 0n ? gasPriceHint : 0n;
     if (!gasPrice) {
       const fee = await provider.getFeeData();
@@ -672,7 +684,7 @@ export class ChainPayoutService {
     const cfg = DEPOSIT_CHAINS[chain];
     const wallet = this.hotWallet(chain);
     const contract = this.usdtContract(chain, wallet);
-    const units = parseUnits(amount.toFixed(cfg.decimals), cfg.decimals);
+    const units = amountToUnits(amount, cfg.decimals);
 
     const hotBal = await contract.balanceOf(wallet.address);
     if (hotBal < units) {
@@ -710,12 +722,12 @@ export class ChainPayoutService {
     const cfg = DEPOSIT_CHAINS[chain];
     const wallet = new Wallet(params.privateKey, this.provider(chain));
     const contract = this.usdtContract(chain, wallet);
-    const units = parseUnits(amount.toFixed(cfg.decimals), cfg.decimals);
+    const units = amountToUnits(amount, cfg.decimals);
 
     const bal = await contract.balanceOf(wallet.address);
     if (bal < units) {
       throw this.collectionFailError(
-        `地址 USDT 余额不足: ${formatUnits(bal, cfg.decimals)} < ${amount}`,
+        `地址 USDT 余额不足: ${formatUnits(bal, cfg.decimals)} < ${formatUnits(units, cfg.decimals)}`,
         { gasLost: 0 },
       );
     }

@@ -94,7 +94,57 @@ export function isNativeGasSymbol(symbol: string): boolean {
 export const TRANSFER_TOPIC =
   '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 
+export type DepositRuntime = {
+  scanEnabled: boolean;
+  scanMs: number;
+  banBackoffMaxMs: number;
+  primary: DepositChain;
+  enabled: DepositChain[];
+  /** 空字符串表示用代码里的公共节点 */
+  rpc: Partial<Record<DepositChain, string>>;
+  /** 库里已经有链配置。没有时仍读环境变量。 */
+  fromDb: boolean;
+};
+
+let runtime: DepositRuntime | null = null;
+
+export function applyDepositRuntime(next: DepositRuntime | null) {
+  runtime = next;
+}
+
+export function getDepositRuntime(): DepositRuntime | null {
+  return runtime;
+}
+
+const ALL_DEPOSIT_CHAINS: DepositChain[] = ['ETH', 'ARB', 'BASE', 'BSC'];
+
+export function isDepositChainName(v: string): v is DepositChain {
+  return (ALL_DEPOSIT_CHAINS as string[]).includes(v);
+}
+
+function envPrimary(): DepositChain {
+  const v = (process.env.DEPOSIT_PRIMARY_CHAIN || 'ARB').toUpperCase();
+  if (isDepositChainName(v)) return v;
+  return 'ARB';
+}
+
+function envEnabled(): DepositChain[] {
+  const raw = (process.env.DEPOSIT_ENABLED_CHAINS || '').trim();
+  const primary = envPrimary();
+  if (!raw) return [primary];
+  const list = raw
+    .split(',')
+    .map((s) => s.trim().toUpperCase())
+    .filter(isDepositChainName);
+  const uniq = [...new Set(list)];
+  return uniq.length ? uniq : [primary];
+}
+
 export function getRpcUrl(cfg: ChainConfig): string {
+  const custom = runtime?.rpc[cfg.chain]?.trim();
+  if (custom) return custom;
+  // 后台保存过之后，空节点表示用公共节点，不再回退到环境变量
+  if (runtime?.fromDb) return cfg.defaultRpc;
   return process.env[cfg.envRpcKey] || cfg.defaultRpc;
 }
 
@@ -104,26 +154,30 @@ export function getMinDepositAmount(): number {
 }
 
 export function isScanEnabled(): boolean {
+  if (runtime) return runtime.scanEnabled;
   return (process.env.DEPOSIT_SCAN_ENABLED || 'true').toLowerCase() !== 'false';
 }
 
+export function getDepositScanMs(): number {
+  const n = runtime?.scanMs ?? Number(process.env.DEPOSIT_SCAN_MS || 90_000);
+  if (!Number.isFinite(n)) return 90_000;
+  return Math.max(30_000, Math.floor(n));
+}
+
+export function getDepositBanBackoffMaxMs(): number {
+  const n = runtime?.banBackoffMaxMs ?? Number(process.env.DEPOSIT_BAN_BACKOFF_MAX_MS || 30 * 60_000);
+  if (!Number.isFinite(n) || n < 1000) return 30 * 60_000;
+  return Math.floor(n);
+}
+
 export function getPrimaryChain(): DepositChain {
-  const v = (process.env.DEPOSIT_PRIMARY_CHAIN || 'ARB').toUpperCase();
-  if (v === 'ETH' || v === 'ARB' || v === 'BASE' || v === 'BSC') return v;
-  return 'ARB';
+  return runtime?.primary ?? envPrimary();
 }
 
 /** 当前对外开放的充值/扫描链（默认仅主链，便于以后加网） */
 export function getEnabledDepositChains(): DepositChain[] {
-  const raw = (process.env.DEPOSIT_ENABLED_CHAINS || '').trim();
-  const primary = getPrimaryChain();
-  if (!raw) return [primary];
-  const list = raw
-    .split(',')
-    .map((s) => s.trim().toUpperCase())
-    .filter((s): s is DepositChain => s === 'ETH' || s === 'ARB' || s === 'BASE' || s === 'BSC');
-  const uniq = [...new Set(list)];
-  return uniq.length ? uniq : [primary];
+  if (runtime?.enabled.length) return runtime.enabled;
+  return envEnabled();
 }
 
 export function isDepositChainEnabled(chain: string): boolean {
@@ -136,7 +190,7 @@ export function resolveDepositChain(chain?: string): DepositChain {
   const primary = getPrimaryChain();
   if (!chain?.trim()) return primary;
   const c = chain.trim().toUpperCase();
-  if ((c === 'ETH' || c === 'ARB' || c === 'BASE' || c === 'BSC') && isDepositChainEnabled(c)) return c;
+  if (isDepositChainName(c) && isDepositChainEnabled(c)) return c;
   return primary;
 }
 

@@ -675,6 +675,8 @@ export function GasWalletsPage() {
             remaining={Number(fundJob.remaining || 0)}
             scanned={Number(fundJob.scanned || 0)}
             totalWallets={Number(fundJob.totalWallets || 0)}
+            heldBack={Number(fundJob.heldBack || 0)}
+            message={fundJob.message}
           />
           </div>
         ) : null}

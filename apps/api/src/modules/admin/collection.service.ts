@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { Wallet, isAddress, getAddress, formatUnits } from 'ethers';
+import { formatRpcQuotaUserMessage } from '../../common/poll-backoff';
 import { PrismaService } from '../../prisma/prisma.service';
 import { decrypt, encrypt } from '../../common/crypto.util';
 import { ChainPayoutService, GasFeeTier } from './chain-payout.service';
@@ -64,6 +65,8 @@ export class CollectionService {
     skipped: number;
     /** 余额没查到、这次没打出的地址数 */
     unqueried: number;
+    /** 需要补，但补给钱包原生币不够而没打出的笔数 */
+    heldBack: number;
     remaining: number;
     startedAt: number | null;
     finishedAt: number | null;
@@ -88,6 +91,7 @@ export class CollectionService {
     failed: 0,
     skipped: 0,
     unqueried: 0,
+    heldBack: 0,
     remaining: 0,
     startedAt: null,
     finishedAt: null,
@@ -204,6 +208,7 @@ export class CollectionService {
       failed: 0,
       skipped: 0,
       unqueried: 0,
+      heldBack: 0,
       remaining: 0,
       startedAt: Date.now(),
       finishedAt: null,
@@ -304,7 +309,10 @@ export class CollectionService {
         base.skipped += Number(res.skipped || 0);
         base.queued += Number(res.queued || 0);
         base.totalWallets += Number(res.totalWallets || 0);
-        if (res.ok === false && res.message) notes.push(`${chain}: ${res.message}`);
+        if (res.ok === false && res.message) {
+          const msg = String(res.message);
+          notes.push(msg.startsWith(chain) ? msg : `${chain}: ${msg}`);
+        }
       } catch (e: any) {
         const msg = e?.message || '归集异常';
         this.logger.warn(`[${chain}] 归集中断，继续下一条链: ${msg}`);
@@ -726,7 +734,8 @@ export class CollectionService {
     const SCREEN_GAS_LIMIT = 100_000n;
 
     const gasPrice = await this.payout.getFeeGasPrice(chain).catch((e: any) => {
-      const msg = `${chain} 手续费查不到: ${e?.message || e}`;
+      const quota = formatRpcQuotaUserMessage(e);
+      const msg = quota ? `${chain} ${quota}` : `${chain} 手续费查不到`;
       this.logger.warn(msg);
       this.collectJob.message = msg;
       return null;
@@ -1780,6 +1789,7 @@ export class CollectionService {
         this.fundJob.failed = res.failed ?? 0;
         this.fundJob.skipped = res.skipped ?? this.fundJob.skipped;
         this.fundJob.unqueried = res.unqueried ?? this.fundJob.unqueried;
+        this.fundJob.heldBack = res.heldBack ?? this.fundJob.heldBack;
         this.fundJob.queued = res.queued ?? this.fundJob.queued;
         this.touchFundRemaining();
         if (res.message) this.fundJob.message = res.message;
@@ -1792,7 +1802,10 @@ export class CollectionService {
         this.fundJob.failed = failed;
         let message = `补 Gas 完成：成功 ${funded} 笔，失败 ${failed} 笔`;
         if (missed > 0) message += `，${missed} 个地址没查到余额`;
-        message += `。${e?.message || '补 Gas 异常'}。请稍等后再点一次「批量补 Gas」`;
+        const quota = formatRpcQuotaUserMessage(e);
+        message += quota
+          ? `。${quota}`
+          : `。${e?.message || '补 Gas 异常'}。请稍等后再点一次「批量补 Gas」`;
         this.fundJob.message = message;
         this.touchFundRemaining();
       })
@@ -1856,23 +1869,27 @@ export class CollectionService {
           notes.push(`${chain} ${sym}: ${res.message}`);
         }
       } catch (e: any) {
-        const msg = e?.message || '补 Gas 异常';
+        const msg = formatRpcQuotaUserMessage(e) || e?.message || '补 Gas 异常';
         this.logger.warn(`[${chain}] 补 Gas 中断，继续下一条链: ${msg}`);
         base.failed += 1;
         notes.push(`${chain} ${sym}: ${msg}`);
       }
     }
     const retry = base.failed > 0 || base.unqueried > 0 || base.heldBack > 0 || notes.length > 0;
-    let message = `补 Gas 完成：成功 ${base.funded} 笔，失败 ${base.failed} 笔`;
+    let message = `补 Gas 完成：成功补了 ${base.funded} 笔`;
+    if (base.failed > 0) message += `，失败 ${base.failed} 笔`;
+    if (base.heldBack > 0) {
+      message += `，${base.heldBack} 笔因补给钱包 Gas 不够未能补出`;
+    }
     if (base.unqueried > 0) message += `，${base.unqueried} 个地址没查到余额`;
-    if (base.heldBack > 0) message += `，${base.heldBack} 个因补给钱包余额不足未打出`;
     if (base.funded === 0 && base.failed === 0 && base.unqueried === 0 && base.heldBack === 0 && !notes.length) {
-      message = '补 Gas 完成：成功 0 笔，失败 0 笔。这次没有需要补的地址';
+      message = '补 Gas 完成：成功补了 0 笔。这次没有需要补的地址';
     } else if (retry) {
       message += '。请稍等后再点一次「批量补 Gas」';
     }
     if (notes.length) message += `。${notes.join('；')}`;
     this.fundJob.unqueried = base.unqueried;
+    this.fundJob.heldBack = base.heldBack;
     return {
       ok: base.funded > 0 || notes.length === 0,
       scanned: base.scanned,
@@ -1880,6 +1897,7 @@ export class CollectionService {
       skipped: base.skipped,
       failed: base.failed,
       unqueried: base.unqueried,
+      heldBack: base.heldBack,
       queued: base.queued,
       message,
     };
@@ -2084,6 +2102,7 @@ export class CollectionService {
     }
 
     this.fundJob.skipped = base.skipped + skipped;
+    this.fundJob.heldBack = base.heldBack + skippedNoReserve;
     this.fundJob.queued = base.queued + sendJobs.length;
     this.fundJob.phase = 'send';
     this.touchFundRemaining();
@@ -2229,7 +2248,7 @@ export class CollectionService {
     if (jobs.length === 0) {
       message = `扫描 ${scanned} 个地址，没有「USDT≥${threshold} 且 ${sym} 不够一次归集」的托管钱包需要补 Gas`;
     } else if (sendJobs.length === 0) {
-      message = `补给钱包 ${sym} 不够支付本次补 Gas（余额 ${nativeBal.toFixed(6)}），已跳过 ${skippedNoReserve} 个缺 Gas 地址`;
+      message = `补给钱包 ${sym} Gas 不够（余额 ${nativeBal.toFixed(6)}），${skippedNoReserve} 笔因此未能补出`;
     } else if (failed > 0 && funded === 0) {
       message = `补 Gas 全部失败（${failed} 笔）${firstErr ? `：${firstErr}` : ''}。托管地址未到账`;
     } else if (funded > 0 && failed > 0) {
@@ -2411,7 +2430,7 @@ export class CollectionService {
       networks: depositNetworkOptions(),
       message:
         enabled.length === 1
-          ? `当前仅开放 ${depositNetworkOptions()[0]?.label || primary} 充值与归集；以后可通过 DEPOSIT_ENABLED_CHAINS 加网。`
+          ? `当前仅开放 ${depositNetworkOptions()[0]?.label || primary} 充值与归集。要加链或换链，到资金管理 → 链上管理。`
           : '归集目标和补给钱包各链共用。下拉只切换在哪条链上归集、补 Gas。',
       configs: configs.map((c) => this.sanitizeConfig(c)),
       stats: { pending, sent, failed },

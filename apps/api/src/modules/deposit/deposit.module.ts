@@ -5,12 +5,13 @@ import { WalletService } from './wallet.service';
 import { DepositService } from './deposit.service';
 import { DepositScannerService } from './deposit.scanner';
 import { DepositAdminController } from './deposit-admin.controller';
+import { DepositChainSettingsService } from './deposit-chain-settings.service';
 
 @Global()
 @Module({
   imports: [ScheduleModule.forRoot()],
   controllers: [DepositAdminController],
-  providers: [AuditService, WalletService, DepositService, DepositScannerService],
-  exports: [WalletService, DepositService, DepositScannerService],
+  providers: [AuditService, WalletService, DepositService, DepositScannerService, DepositChainSettingsService],
+  exports: [WalletService, DepositService, DepositScannerService, DepositChainSettingsService],
 })
 export class DepositModule {}

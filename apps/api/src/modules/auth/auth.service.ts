@@ -142,12 +142,21 @@ export class AuthService {
       },
     });
 
-    // 注册成功即为用户创建平台托管充值钱包（用户不持有私钥，仅用于链上识别充值归属）
+    // 注册时按当前开放链一次性建好托管地址（EVM 同钥同址；用户不持有私钥）
     const primaryChain = getPrimaryChain();
     try {
-      const wallet = await this.wallets.ensureUserWallet(user.id, primaryChain);
+      const wallets = await this.wallets.ensureEnabledChainWallets(user.id, {
+        createIfMissing: true,
+      });
+      const wallet =
+        wallets.find((w) => w.chain === primaryChain) || wallets[0] || null;
+      if (!wallet) {
+        throw new Error('未创建到任何充值地址');
+      }
       this.logger.log(
-        `用户 ${user.id} 注册完成，账号=${nickname}，邀请码=${inviteCode}，已创建 ${primaryChain} 充值地址 ${wallet.address}`,
+        `用户 ${user.id} 注册完成，账号=${nickname}，邀请码=${inviteCode}，已创建 ${wallets
+          .map((w) => w.chain)
+          .join(',')} 充值地址 ${wallet.address}`,
       );
       return {
         id: user.id,
@@ -155,7 +164,7 @@ export class AuthService {
         nickname: user.nickname,
         status: user.status,
         inviteCode: user.inviteCode,
-        depositChain: primaryChain,
+        depositChain: wallet.chain,
         depositAddress: wallet.address,
         message: '注册成功',
       };

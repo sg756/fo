@@ -77,12 +77,12 @@ export function parseRpcQuotaWaitMs(err: unknown, now = Date.now()): number | nu
   if (!/rate.?limit|too many requests|cu_per_minute|-32029|\b429\b/i.test(raw)) return null;
 
   let wait: number | null = null;
-  const retry = raw.match(/"retry_after_ms"\s*:\s*(\d+)/);
+  const retry = raw.match(/\\?"retry_after_ms\\?"\s*:\s*(\d+)/);
   if (retry) {
     const n = Number(retry[1]);
     if (Number.isFinite(n) && n >= 0) wait = n;
   }
-  const reset = raw.match(/"reset"\s*:\s*(\d{10,13})/);
+  const reset = raw.match(/\\?"reset\\?"\s*:\s*(\d{10,13})/);
   if (reset) {
     let n = Number(reset[1]);
     if (Number.isFinite(n) && n > 0) {
@@ -94,6 +94,28 @@ export function parseRpcQuotaWaitMs(err: unknown, now = Date.now()): number | nu
     }
   }
   return wait;
+}
+
+function formatWaitDuration(ms: number): string {
+  const sec = Math.max(1, Math.ceil(ms / 1000));
+  if (sec < 60) return `${sec} 秒`;
+  const min = Math.ceil(sec / 60);
+  if (min < 60) return `${min} 分钟`;
+  const hour = Math.floor(min / 60);
+  const rest = min % 60;
+  return rest ? `${hour} 小时 ${rest} 分钟` : `${hour} 小时`;
+}
+
+/**
+ * 节点分钟额度用完时给管理端看的一句。解析不到具体时间就按 1 分钟说。
+ * 不是限流时返回 null，调用方继续用自己的错误说明。
+ */
+export function formatRpcQuotaUserMessage(err: unknown, now = Date.now()): string | null {
+  const raw = errorBlob(err);
+  if (!/rate.?limit|too many requests|cu_per_minute|-32029|\b429\b/i.test(raw)) return null;
+  const wait = parseRpcQuotaWaitMs(err, now);
+  const ms = wait != null && wait > 0 ? wait : 60_000;
+  return `节点额度用完了，请 ${formatWaitDuration(ms)}后再试`;
 }
 
 /** 从限流头解析「还要等多久」 */
