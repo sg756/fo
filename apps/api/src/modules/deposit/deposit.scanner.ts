@@ -45,6 +45,11 @@ const CATCHUP_MAX_CHUNKS = 12;
 const CATCHUP_WAIT_MS = 3_000;
 /** 落后超过这么多块就放弃补历史。BSC 约 0.45 秒一块，2 万块大约 2.5 小时。 */
 const DEFAULT_MAX_CATCHUP_BLOCKS = 20_000;
+/**
+ * 免费节点说「只保留最近 N 块」时，起点再往前留出的余量。
+ * 请求发出到节点处理完，链头还在往前走，贴着 N 的边界会被拒绝。
+ */
+const FREE_LOG_MARGIN = 1_000;
 
 function maxCatchupBlocks(): number {
   const n = Number(process.env.DEPOSIT_MAX_CATCHUP_BLOCKS || DEFAULT_MAX_CATCHUP_BLOCKS);
@@ -95,6 +100,21 @@ function isArchiveRpcError(err: unknown): boolean {
   return /archive requests require a personal token|history has been pruned/i.test(rpcErrorText(err));
 }
 
+/** 免费节点明文告诉只保留最近多少块。例如 blockmachine 的 keyless 限制是 10000。 */
+function recentLogWindow(err: unknown): number | null {
+  const matched = rpcErrorText(err).match(/most recent (\d+) blocks only/i);
+  if (!matched) return null;
+  const n = Number(matched[1]);
+  if (!Number.isFinite(n) || n <= FREE_LOG_MARGIN) return null;
+  return Math.floor(n);
+}
+
+/** 免费窗口内的扫描起点：最新块减去窗口，再留出余量。 */
+function readableCursor(latest: number, windowBlocks: number): number {
+  const margin = Math.min(FREE_LOG_MARGIN, Math.floor(windowBlocks / 10));
+  return Math.max(0, latest - windowBlocks + margin);
+}
+
 function isLogRangeLimitError(err: unknown): boolean {
   if (isAccessBlockedError(err)) return false;
   return /limit exceeded|too many results|response size|response too large|exceeds max results|exceed maximum|query returned more than|block range is too wide|at most \d+ blocks/i.test(
@@ -125,6 +145,8 @@ export class DepositScannerService implements OnModuleInit, OnModuleDestroy {
   private lastFail: unknown = null;
   /** 有链的游标仍明显落后，下一轮缩短间隔继续补 */
   private catchupSoon = false;
+  /** 免费节点声明的日志窗口（块数）。比配置的补扫上限更短时，起点改到窗口内。 */
+  private freeLogWindows = new Map<DepositChain, number>();
   private lastLagLogAt = new Map<DepositChain, number>();
   private readonly pollMs = Math.max(30_000, Number(process.env.DEPOSIT_SCAN_MS || DEFAULT_POLL_MS));
 
@@ -298,11 +320,14 @@ export class DepositScannerService implements OnModuleInit, OnModuleDestroy {
       await this.setCursor(chain, from);
     }
 
-    const maxCatchup = maxCatchupBlocks();
+    const maxCatchup = this.catchupLimit(chain);
     if (latest - from > maxCatchup) {
       const resume = latest - maxCatchup;
+      const windowBlocks = this.freeLogWindows.get(chain);
       this.logger.warn(
-        `[${chain}] 游标落后 ${latest - from} 块，超过 ${maxCatchup} 块，已跳过 ${from + 1}-${resume}。这段里的充值不会自动入账，只继续扫最近 ${maxCatchup} 块`,
+        windowBlocks
+          ? `[${chain}] 游标落后 ${latest - from} 块。免费节点只保留最近 ${windowBlocks} 块，从第 ${resume + 1} 块接着扫充值地址。更早的块这个节点不再提供`
+          : `[${chain}] 游标落后 ${latest - from} 块，超过 ${maxCatchup} 块，已跳过 ${from + 1}-${resume}。这段里的充值不会自动入账，只继续扫最近 ${maxCatchup} 块`,
       );
       await this.setCursor(chain, resume);
       from = resume;
@@ -460,6 +485,18 @@ export class DepositScannerService implements OnModuleInit, OnModuleDestroy {
     },
   ): Promise<{ from: number; span: number } | null> {
     const { from, fromBlock, to, span, normalSpan, latest, err } = ctx;
+    const windowBlocks = recentLogWindow(err);
+    if (windowBlocks) {
+      this.freeLogWindows.set(chain, windowBlocks);
+      const resume = readableCursor(latest, windowBlocks);
+      if (resume <= from) return null;
+      this.logger.warn(
+        `[${chain}] 免费节点只保留最近 ${windowBlocks} 块日志，起点 ${fromBlock} 已经超出。游标改到 ${resume}，从第 ${resume + 1} 块只查充值地址。更早的块这个节点不再提供`,
+      );
+      await this.setCursor(chain, resume);
+      return { from: resume, span: normalSpan };
+    }
+
     const archive = isArchiveRpcError(err);
     const rangeLimit = isLogRangeLimitError(err);
     if (!archive && !rangeLimit) return null;
@@ -519,6 +556,14 @@ export class DepositScannerService implements OnModuleInit, OnModuleDestroy {
     );
     await this.setCursor(chain, oldestOk - 1);
     return { from: oldestOk - 1, span: normalSpan };
+  }
+
+  /** 补扫上限。节点若声明了更短的免费窗口，起点落在窗口内，而不是固定的 2 万块前。 */
+  private catchupLimit(chain: DepositChain): number {
+    const cap = maxCatchupBlocks();
+    const windowBlocks = this.freeLogWindows.get(chain);
+    if (!windowBlocks) return cap;
+    return Math.min(cap, Math.max(1, windowBlocks - FREE_LOG_MARGIN));
   }
 
   /** 手动触发一次扫描 (管理接口) */
