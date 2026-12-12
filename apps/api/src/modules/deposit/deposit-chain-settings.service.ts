@@ -30,6 +30,8 @@ export class DepositChainSettingsService implements OnModuleInit {
 
   async onModuleInit() {
     await this.refresh();
+    // 旧库没有这些 key：把当前生效配置（环境变量/默认值）落库一次，之后以后台为准
+    await this.ensurePersistedOnce();
   }
 
   async refresh(): Promise<DepositRuntime> {
@@ -43,6 +45,24 @@ export class DepositChainSettingsService implements OnModuleInit {
     const next = this.compose(map, fromDb);
     applyDepositRuntime(next);
     return next;
+  }
+
+  /** 库里还没有「开放链」配置时，把当前运行值写入 system_config（RPC 留空=用公共节点） */
+  private async ensurePersistedOnce() {
+    const enabledRow = await this.prisma.systemConfig.findUnique({ where: { key: KEY_ENABLED } });
+    if (enabledRow) return;
+    const runtime = await this.refresh();
+    await this.upsert(KEY_SCAN, runtime.scanEnabled ? 'true' : 'false', '充值扫块开关');
+    await this.upsert(KEY_SCAN_MS, String(runtime.scanMs), '充值扫块间隔毫秒');
+    await this.upsert(KEY_BAN_MAX, String(runtime.banBackoffMaxMs), '充值扫块封禁退避上限毫秒');
+    await this.upsert(KEY_PRIMARY, runtime.primary, '充值主链');
+    await this.upsert(KEY_ENABLED, runtime.enabled.join(','), '充值开放链');
+    for (const chain of CHAINS) {
+      // 已有环境变量覆盖的节点一并写入；否则空字符串表示用代码默认公共节点
+      const rpc = (runtime.rpc[chain] || '').trim();
+      await this.upsert(rpcKey(chain), rpc, `${chain} 充值节点，空则用公共节点`);
+    }
+    await this.refresh();
   }
 
   async get(): Promise<DepositChainSettingsView> {
