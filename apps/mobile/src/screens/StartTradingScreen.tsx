@@ -58,6 +58,13 @@ export function StartTradingScreen() {
       tip: check?.followConfigHint || '请先选择合约模板，选择后才能跟随合约',
     },
     {
+      ok: check?.channelReady !== false,
+      label: '健康代理',
+      tip:
+        check?.channelHint ||
+        (check?.proxyEgress ? `已分配 ${check.proxyEgress}` : '开启时需有健康代理可用'),
+    },
+    {
       ok: pointBal > 0 && (minPoint <= 0 || !!check?.pointEnough),
       label: minPoint > 0 ? `开仓点卡 (需 ≥ ${minPoint})` : '开仓点卡 (须大于 0)',
       tip:
@@ -68,13 +75,19 @@ export function StartTradingScreen() {
   ];
   const ready = !!check?.canStart;
   const following = !!check?.followEnabled;
-  const needSetup = !ready && !following;
+  /** 账号/Key/模板未齐才去「开启合约」页；健康代理不足留在本页提示 */
+  const setupOk = !!check?.approved && !!check?.apiKey && !!check?.followConfigReady;
+  const needSetup = !setupOk && !following;
   /** 曾开启过一次后，底部大按钮不再出现，改用右上角小开关 */
   const hasToggledOnce = !!check?.followStartedAt || following;
 
   const toggle = async () => {
     if (needSetup) {
       navigation.navigate('TradeSettings');
+      return;
+    }
+    if (!following && !ready) {
+      notify('暂无健康代理', check?.channelHint || '暂无健康代理可用，请联系管理员');
       return;
     }
     setBusy(true);
@@ -93,7 +106,9 @@ export function StartTradingScreen() {
       }
       await load();
     } catch (e) {
-      notify('操作失败', e instanceof ApiError ? e.message : '请重试');
+      const msg = e instanceof ApiError ? e.message : '请重试';
+      const channelFail = /健康代理|代理已满/.test(msg);
+      notify(channelFail ? '暂无健康代理' : '操作失败', msg);
     } finally {
       setBusy(false);
     }
@@ -186,7 +201,9 @@ export function StartTradingScreen() {
               <ActivityIndicator color={theme.primary} />
             ) : (
               <PrimaryButton
-                title={ready ? '开启自动合约' : '前往开启合约'}
+                title={
+                  ready ? '开启自动合约' : setupOk ? '暂不可开启' : '前往开启合约'
+                }
                 onPress={toggle}
               />
             )}

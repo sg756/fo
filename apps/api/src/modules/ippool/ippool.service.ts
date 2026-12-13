@@ -570,6 +570,46 @@ export class IpPoolService {
    * 为用户分配一台未满的健康代理（开启跟单时调用）。
    * 策略：按创建顺序填满，超过每台上限换下一台。
    */
+  /**
+   * 开启跟单前：是否已有健康绑定，或代理池里还有空位。
+   * 无健康代理时 App 应提前标红，而不是点开启才失败。
+   */
+  async channelReadyForFollow(userId: string): Promise<{
+    ok: boolean;
+    hint: string;
+    capacity: ProxyCapacity;
+  }> {
+    const capacity = await this.getCapacity();
+    const existing = await this.prisma.ipAssignment.findUnique({
+      where: { userId },
+      include: { proxy: true },
+    });
+    if (existing?.proxy?.active && existing.proxy.healthy) {
+      return { ok: true, hint: `已绑定出口 ${existing.proxy.egressIp}`, capacity };
+    }
+    if (capacity.healthyProxies === 0) {
+      return {
+        ok: false,
+        hint: '暂无健康代理可用，请联系管理员',
+        capacity,
+      };
+    }
+    const { usersPerProxy } = await this.getPoolConfig();
+    const healthy = await this.healthyWithCounts();
+    if (!this.pickFirstWithRoom(healthy, usersPerProxy)) {
+      return {
+        ok: false,
+        hint: `健康代理已满（${capacity.occupied}/${capacity.capacity}），请稍后再试`,
+        capacity,
+      };
+    }
+    return {
+      ok: true,
+      hint: `健康代理空位 ${capacity.remaining}/${capacity.capacity}`,
+      capacity,
+    };
+  }
+
   async allocateProxyForUser(
     userId: string,
     reason = 'start_follow',
@@ -669,9 +709,11 @@ export class IpPoolService {
             : `代理已满（${cap.occupied}/${cap.capacity}）`,
       });
       if (alloc.error === 'NO_PROXY') {
-        throw new BadRequestException('暂无可用下单通道，请稍后再试或联系管理员');
+        throw new BadRequestException('暂无健康代理可用，请联系管理员');
       }
-      throw new BadRequestException('当前跟单通道已满，请稍后再试');
+      throw new BadRequestException(
+        `健康代理已满（${cap.occupied}/${cap.capacity}），请稍后再试`,
+      );
     }
 
     await this.markReflowed(userId);

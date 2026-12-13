@@ -5574,6 +5574,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     const ips = await this.ipPool.egressIps();
     const proxy = await this.ipPool.resolveProxyForUser(userId);
+    const channel = await this.ipPool.channelReadyForFollow(userId);
     const approved = user?.status === 'ACTIVE';
     const pointGate = await this.checkOpenPointGate(userId);
     const followSetup = await this.getFollowSetupSummary(userId);
@@ -5589,6 +5590,9 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
       followStartedAt: user?.followStartedAt || null,
       proxyAssigned: !!proxy,
       proxyEgress: proxy?.egressIp || null,
+      /** 开启跟单所需的健康代理空位 */
+      channelReady: channel.ok,
+      channelHint: channel.hint,
       middlewareBase: await this.mapi.resolveBaseUrl(),
       pointBalance: pointGate.pointBalance,
       openMinPointBalance: pointGate.openMinPointBalance,
@@ -5598,7 +5602,8 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
       followConfigReady: followSetup.ready,
       followConfigCount: followSetup.configuredCount,
       followConfigHint: followSetup.hint,
-      canStart: approved && keys > 0 && followSetup.ready, // 须已配置至少一所模板
+      // 还须有健康代理空位
+      canStart: approved && keys > 0 && followSetup.ready && channel.ok,
     };
   }
 

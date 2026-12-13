@@ -333,6 +333,9 @@ export type TradeChecklist = {
   canStart: boolean;
   proxyAssigned: boolean;
   proxyEgress: string | null;
+  /** 是否有健康代理可用 */
+  channelReady?: boolean;
+  channelHint?: string;
   /** 当前点卡余额 */
   pointBalance?: number;
   /** 开仓最低点卡 (后台配置) */
