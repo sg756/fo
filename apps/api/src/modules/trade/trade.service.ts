@@ -6273,8 +6273,12 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     const { skip, take } = this.clampAdminPage(opts?.skip, opts?.take);
     const openMin = await this.getOpenMinPointBalance();
     const liveAccounts = await this.liveMiddlewareAccounts();
-    const globalTpl = await this.appliedGlobalTemplate();
-    const useGlobal = !!globalTpl;
+    // 账户比例模板优先；与 App/listEligibleFollowers 一致，不能只认开仓倍数全局模板
+    const ladderTpl = await this.appliedLadderTemplate();
+    const globalTpl = ladderTpl ? null : await this.appliedGlobalTemplate();
+    const platformTpl = ladderTpl || globalTpl;
+    const usePlatform = !!platformTpl;
+    const platformIsLadder = !!ladderTpl;
     const where: any = { isPlatform: false };
     if (readyOnly) {
       where.followEnabled = true;
@@ -6292,7 +6296,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
       if (/^\d+$/.test(kw)) or.push({ userNo: Number(kw) });
       where.OR = or;
     }
-    if (readyOnly && !useGlobal) {
+    if (readyOnly && !usePlatform) {
       where.followConfigs = {
         some: {
           ...(opts?.exchange ? { exchange: opts.exchange } : {}),
@@ -6351,19 +6355,25 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     for (const u of users) {
       const keySet = new Set(u.exchangeKeys.map((k) => k.exchange));
       const pointBalance = Number(u.pointCard?.balance ?? 0);
-      if (useGlobal && globalTpl) {
+      if (usePlatform && platformTpl) {
         const exList = opts?.exchange ? [opts.exchange] : [...keySet];
         const sources = exList.length ? exList : readyOnly ? [] : [null];
         for (const ex of sources) {
-          const covers = !!ex && this.templateCovers(globalTpl, ex);
-          const t = covers ? globalTpl : null;
-          const minInvest = t ? Number(t.minInvestAmount) : null;
-          const maxPrincipal = t ? Number(t.maxPrincipal) : null;
+          const covers = !!ex && this.templateCovers(platformTpl, ex);
+          const t = covers ? platformTpl : null;
+          const minInvest = t && !platformIsLadder ? Number(t.minInvestAmount) : null;
+          const maxPrincipal = t && !platformIsLadder ? Number(t.maxPrincipal) : null;
           const unitAmount = t ? Number(t.unitAmount) : null;
           const hasKey = !!ex && keySet.has(ex);
-          const openRatio = this.templateOpenRatio(t);
+          const openRatio = platformIsLadder ? null : this.templateOpenRatio(t);
+          const firstOrderPct = t && platformIsLadder ? Number(t.firstOrderPct) || 0 : 0;
           const staleAccounts = this.missingTemplateAccounts(t, liveAccounts);
-          const templateOk = !!(t && t.active && openRatio != null && staleAccounts.length === 0);
+          const templateOk = !!(
+            t &&
+            t.active &&
+            staleAccounts.length === 0 &&
+            (platformIsLadder ? firstOrderPct > 0 : openRatio != null)
+          );
           const ready = u.status === 'ACTIVE' && !!u.followEnabled && hasKey && templateOk;
           if (readyFilter === 'ready' && !ready) continue;
           if (readyFilter === 'blocked' && ready) continue;
@@ -6376,8 +6386,12 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
           if (!t) blockers.push('合约模板未覆盖该交易所');
           else if (!t.active) blockers.push('模板已停用');
           else if (staleAccounts.length) blockers.push('模板账户已失效');
-          else if (!(maxPrincipal != null && maxPrincipal > 0)) blockers.push('模板基准本金无效');
-          else if (!(minInvest != null && minInvest > 0)) blockers.push('模板最少投入总本金无效');
+          else if (platformIsLadder && !(firstOrderPct > 0)) blockers.push('模板首仓比例无效');
+          else if (!platformIsLadder && !(maxPrincipal != null && maxPrincipal > 0)) {
+            blockers.push('模板基准本金无效');
+          } else if (!platformIsLadder && !(minInvest != null && minInvest > 0)) {
+            blockers.push('模板最少投入总本金无效');
+          }
           if (ready && !canOpen) {
             blockers.push(pointBalance <= 0 ? '点卡不足开仓(须大于 0)' : `点卡不足开仓(需≥${openMin})`);
           }
@@ -6402,6 +6416,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
             maxPrincipal,
             unitAmount,
             openRatio,
+            firstOrderPct: platformIsLadder ? firstOrderPct : undefined,
             pointBalance,
             openMinPointBalance: openMin,
             ready,
