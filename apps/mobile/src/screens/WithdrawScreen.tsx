@@ -18,7 +18,7 @@ import { fmtAmount } from '../utils/format';
 import { useTheme } from '../theme/ThemeContext';
 import { appAlert, confirm, notify } from '../utils/notify';
 
-const CHAINS = [{ label: 'USDT · Arbitrum', chain: 'ARB' }];
+type NetworkOpt = { chain: string; name: string; label: string; token: string };
 
 function roundHalfUp(n: number, dp = 10) {
   const p = 10 ** dp;
@@ -54,11 +54,17 @@ export function WithdrawScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [showSetup, setShowSetup] = useState(false);
   const [draftAddress, setDraftAddress] = useState('');
-  const [draftChain, setDraftChain] = useState('ARB');
+  const [draftChain, setDraftChain] = useState('');
   const [draftLabel, setDraftLabel] = useState('');
   const [savingAddr, setSavingAddr] = useState(false);
   const [minWithdraw, setMinWithdraw] = useState(0);
   const [feeRate, setFeeRate] = useState(0.05);
+  const [networks, setNetworks] = useState<NetworkOpt[]>([]);
+
+  const networkLabel = (chain?: string | null) => {
+    const hit = networks.find((n) => n.chain === chain);
+    return hit?.label || hit?.name || chain || '—';
+  };
 
   const load = useCallback(async () => {
     try {
@@ -69,6 +75,9 @@ export function WithdrawScreen() {
       setMinWithdraw(Number(a.minWithdrawAmount ?? 0) || 0);
       const rate = Number(a.feeRate);
       setFeeRate(Number.isFinite(rate) && rate >= 0 ? rate : 0.05);
+      const nets = Array.isArray(a.networks) ? a.networks : [];
+      setNetworks(nets);
+      setDraftChain((prev) => prev || a.chain || nets[0]?.chain || '');
       if (!a.configured) setShowSetup(true);
     } catch {
       // ignore
@@ -83,7 +92,12 @@ export function WithdrawScreen() {
 
   const openSetup = () => {
     setDraftAddress(addr?.address || '');
-    setDraftChain(addr?.chain || 'ARB');
+    const preferred =
+      (addr?.chain && networks.some((n) => n.chain === addr.chain) && addr.chain) ||
+      networks[0]?.chain ||
+      addr?.chain ||
+      '';
+    setDraftChain(preferred);
     setDraftLabel(addr?.label || '');
     setShowSetup(true);
   };
@@ -159,7 +173,7 @@ export function WithdrawScreen() {
     }
     confirm(
       '确认提现',
-      `提现数量 ${fmtAmount(amt, 8)} USDT\n手续费 ${fmtAmount(quote.fee, 8)} USDT（${feePctLabel(feeRate)}）\n实际到账 ${fmtAmount(quote.net, 8)} USDT\n\n将锁定提现数量至审核完成。\n收款地址：\n${addr.address}\n网络：${addr.chain}\n\n请再次确认地址无误。`,
+      `提现数量 ${fmtAmount(amt, 8)} USDT\n手续费 ${fmtAmount(quote.fee, 8)} USDT（${feePctLabel(feeRate)}）\n实际到账 ${fmtAmount(quote.net, 8)} USDT\n\n将锁定提现数量至审核完成。\n收款地址：\n${addr.address}\n网络：${networkLabel(addr.chain)}\n\n请再次确认地址无误。`,
       {
         confirmText: '提交申请',
         onConfirm: async () => {
@@ -182,7 +196,7 @@ export function WithdrawScreen() {
     );
   };
 
-  const chainLabel = CHAINS.find((c) => c.chain === (addr?.chain || draftChain))?.label || addr?.chain;
+  const chainLabel = networkLabel(addr?.chain || draftChain);
   const typed = Number(amount);
   const quote = quoteWithdraw(Number.isFinite(typed) && typed > 0 ? typed : 0, feeRate);
 
@@ -289,23 +303,25 @@ export function WithdrawScreen() {
 
             <Text style={[styles.label, { color: theme.textSecondary }]}>网络</Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {CHAINS.map((c) => (
-                <Pressable
-                  key={c.chain}
-                  onPress={() => setDraftChain(c.chain)}
-                  style={[
-                    styles.chip,
-                    {
-                      backgroundColor: draftChain === c.chain ? theme.primary : theme.bg,
-                      borderColor: theme.border,
-                    },
-                  ]}
-                >
-                  <Text style={{ color: draftChain === c.chain ? '#fff' : theme.text, fontSize: 12 }}>
-                    {c.label}
-                  </Text>
-                </Pressable>
-              ))}
+              {(networks.length ? networks : [{ chain: draftChain || 'BSC', label: networkLabel(draftChain || 'BSC'), name: '', token: 'USDT' }]).map(
+                (c) => (
+                  <Pressable
+                    key={c.chain}
+                    onPress={() => setDraftChain(c.chain)}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: draftChain === c.chain ? theme.primary : theme.bg,
+                        borderColor: theme.border,
+                      },
+                    ]}
+                  >
+                    <Text style={{ color: draftChain === c.chain ? '#fff' : theme.text, fontSize: 12 }}>
+                      {c.label || c.name || c.chain}
+                    </Text>
+                  </Pressable>
+                ),
+              )}
             </View>
 
             <Text style={[styles.label, { color: theme.textSecondary }]}>收款地址</Text>
@@ -323,7 +339,7 @@ export function WithdrawScreen() {
             <TextInput
               value={draftLabel}
               onChangeText={setDraftLabel}
-              placeholder="如：币安现货 / 我的 Arb 钱包"
+              placeholder="如：币安现货 / 我的钱包"
               placeholderTextColor={theme.textMuted}
               style={[styles.input, { backgroundColor: theme.bg, borderColor: theme.border, color: theme.text }]}
             />

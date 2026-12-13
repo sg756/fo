@@ -224,6 +224,8 @@ export const AccountApi = {
       minWithdrawAmount?: number;
       /** 提现手续费比例，0.05 = 5% */
       feeRate?: number;
+      /** 当前开放的提现网络（与充值开放链一致） */
+      networks?: { chain: string; name: string; label: string; token: string }[];
     }>('/account/withdraw-address'),
   setWithdrawAddress: (body: { address: string; chain?: string; label?: string }) =>
     api('/account/withdraw-address', { method: 'POST', body }),

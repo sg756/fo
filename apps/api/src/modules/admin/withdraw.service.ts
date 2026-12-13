@@ -2,6 +2,12 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { Prisma } from '@prisma/client';
 import { isAddress, getAddress } from 'ethers';
 import { PrismaService } from '../../prisma/prisma.service';
+import {
+  depositNetworkOptions,
+  getPrimaryChain,
+  isDepositChainEnabled,
+  resolveDepositChain,
+} from '../deposit/chain.config';
 
 const CFG_WITHDRAW_MIN = 'withdraw_min_amount';
 const CFG_WITHDRAW_FEE_RATE = 'withdraw_fee_rate';
@@ -87,14 +93,19 @@ export class WithdrawService {
       this.getMinWithdrawAmount(),
       this.getFeeRate(),
     ]);
+    const primary = getPrimaryChain();
+    const saved = (u?.withdrawChain || '').toUpperCase();
+    const chain =
+      saved && isDepositChainEnabled(saved) ? saved : primary;
     return {
       address: u?.withdrawAddress || null,
-      chain: u?.withdrawChain || 'ARB',
+      chain,
       label: u?.withdrawAddressLabel || null,
       updatedAt: u?.withdrawAddressUpdatedAt || null,
       configured: !!u?.withdrawAddress,
       minWithdrawAmount,
       feeRate,
+      networks: depositNetworkOptions(),
     };
   }
 
@@ -108,9 +119,15 @@ export class WithdrawService {
       throw new BadRequestException('提现地址格式无效，请仔细核对钱包/交易所充值地址');
     }
     const address = getAddress(raw);
-    const chain = (params.chain || 'ARB').toUpperCase();
-    // 与充值一致：当前仅开放 Arbitrum
-    if (chain !== 'ARB') throw new BadRequestException('当前仅支持 Arbitrum 提现网络');
+    const chain = resolveDepositChain(params.chain);
+    if (params.chain?.trim() && !isDepositChainEnabled(params.chain)) {
+      const open = depositNetworkOptions()
+        .map((n) => n.name)
+        .join('、');
+      throw new BadRequestException(
+        open ? `当前仅支持：${open}` : '当前没有开放的提现网络',
+      );
+    }
 
     await this.prisma.user.update({
       where: { id: userId },
@@ -174,7 +191,7 @@ export class WithdrawService {
           amount: split.net,
           fee: split.fee,
           toAddress: addr.address!,
-          chain: addr.chain || 'ARB',
+          chain: addr.chain || getPrimaryChain(),
           status: 'PENDING',
         },
       });
