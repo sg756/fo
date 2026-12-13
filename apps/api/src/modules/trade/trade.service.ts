@@ -6068,29 +6068,31 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
           })),
       };
     });
-    const globalTpl = await this.appliedGlobalTemplate();
-    const shown = globalTpl
+    const ladderTpl = await this.appliedLadderTemplate();
+    const globalTpl = ladderTpl ? null : await this.appliedGlobalTemplate();
+    const platformTpl = ladderTpl || globalTpl;
+    const shown = platformTpl
       ? items.map((it) => {
-          if (!this.templateCovers(globalTpl, it.exchange)) {
+          if (!this.templateCovers(platformTpl, it.exchange)) {
             return { ...it, templateId: null, template: null, ratio: null, investAmount: null, templates: [] };
           }
-          const ratio = this.templateOpenRatio(globalTpl);
+          const ratio = this.templateOpenRatio(platformTpl);
           return {
             ...it,
-            templateId: globalTpl.id,
-            investAmount: Number(globalTpl.minInvestAmount),
+            templateId: platformTpl.id,
+            investAmount: Number(platformTpl.minInvestAmount) || null,
             ratio,
             templates: [],
             template: {
-              id: globalTpl.id,
-              name: globalTpl.name,
+              id: platformTpl.id,
+              name: platformTpl.name,
               exchange: it.exchange,
-              unitAmount: Number(globalTpl.unitAmount),
-              maxPrincipal: Number(globalTpl.maxPrincipal),
-              minInvestAmount: Number(globalTpl.minInvestAmount),
-              active: globalTpl.active,
-              accountName: this.accountSummary(globalTpl),
-              accountStale: accountStale(globalTpl),
+              unitAmount: Number(platformTpl.unitAmount),
+              maxPrincipal: Number(platformTpl.maxPrincipal),
+              minInvestAmount: Number(platformTpl.minInvestAmount),
+              active: platformTpl.active,
+              accountName: this.accountSummary(platformTpl),
+              accountStale: accountStale(platformTpl),
             },
           };
         })
@@ -6111,8 +6113,11 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
       where: { userId, exchange: dto.exchange, active: true },
     });
     if (!key) throw new BadRequestException('请先配置该交易所的 API Key');
+    if (await this.appliedLadderTemplate()) {
+      throw new BadRequestException('当前使用账户比例模板，无需在 App 选择');
+    }
     if (await this.appliedGlobalTemplate()) {
-      throw new BadRequestException('当前使用全局合约模板');
+      throw new BadRequestException('当前使用全局合约模板，无需在 App 选择');
     }
 
     const template = await this.prisma.followTemplate.findUnique({

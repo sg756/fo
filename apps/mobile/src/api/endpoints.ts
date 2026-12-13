@@ -484,7 +484,8 @@ export const TradeApi = {
       ready: boolean;
       configuredCount: number;
       hint: string;
-      templateMode?: 'global' | 'custom';
+      /** global/ladder=后台已应用平台模板，App 无需再选；custom=用户自选 */
+      templateMode?: 'global' | 'ladder' | 'custom';
     }>('/trade/follow-configs'),
   saveFollowConfig: (body: { exchange: ExchangeCode; templateId: string }) =>
     api('/trade/follow-configs', { method: 'POST', body }),

@@ -33,7 +33,9 @@ export function FollowConfigSection({ compact, onChanged }: Props) {
   const [savingEx, setSavingEx] = useState<string>('');
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [pickerEx, setPickerEx] = useState<ExchangeCode | null>(null);
-  const [templateMode, setTemplateMode] = useState<'global' | 'custom'>('custom');
+  const [templateMode, setTemplateMode] = useState<'global' | 'ladder' | 'custom'>('custom');
+  /** 后台已应用全局/账户比例模板时，App 只读展示，不必再选、不必保存 */
+  const platformManaged = templateMode === 'global' || templateMode === 'ladder';
 
   const load = useCallback(async () => {
     try {
@@ -41,7 +43,8 @@ export function FollowConfigSection({ compact, onChanged }: Props) {
       setItems(r.items || []);
       setHint(r.hint || '');
       setReady(!!r.ready);
-      setTemplateMode(r.templateMode === 'global' ? 'global' : 'custom');
+      const mode = r.templateMode;
+      setTemplateMode(mode === 'global' || mode === 'ladder' ? mode : 'custom');
       const next: Record<string, Draft> = {};
       for (const it of r.items || []) {
         next[it.exchange] = { templateId: it.templateId || '' };
@@ -70,6 +73,10 @@ export function FollowConfigSection({ compact, onChanged }: Props) {
   );
 
   const saveOne = async (exchange: ExchangeCode) => {
+    if (platformManaged) {
+      notify('无需选择', hint || '后台已应用合约模板，打开跟随开关即可');
+      return;
+    }
     const d = drafts[exchange];
     if (!d?.templateId) {
       notify('请选择合约模板', `请先为 ${exchangeName(exchange)} 选择合约模板，选择后才能跟随合约`);
@@ -118,7 +125,9 @@ export function FollowConfigSection({ compact, onChanged }: Props) {
     return (
       <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border, padding: 14 }]}>
         <Text style={{ color: theme.textMuted, textAlign: 'center' }}>
-          请先绑定至少一个交易所 API Key，再选择合约模板
+          {platformManaged
+            ? '请先绑定至少一个交易所 API Key'
+            : '请先绑定至少一个交易所 API Key，再选择合约模板'}
         </Text>
       </View>
     );
@@ -126,7 +135,7 @@ export function FollowConfigSection({ compact, onChanged }: Props) {
 
   return (
     <View>
-      {hint && (templateMode === 'global' || !ready) ? (
+      {hint && (platformManaged || !ready) ? (
         <Text
           style={{
             color: ready ? theme.textMuted : theme.warning,
@@ -154,33 +163,39 @@ export function FollowConfigSection({ compact, onChanged }: Props) {
           >
             <View style={styles.head}>
               <Text style={{ color: theme.text, fontWeight: '700' }}>{exchangeName(it.exchange)}</Text>
-              {templateMode === 'global' && it.templateId ? (
+              {platformManaged && it.templateId ? (
                 <Text style={{ color: theme.success, fontSize: 12, fontWeight: '700' }}>使用中</Text>
               ) : it.templateId ? (
                 <Text style={{ color: theme.success, fontSize: 12, fontWeight: '700' }}>已配置</Text>
               ) : (
-                <Text style={{ color: theme.textMuted, fontSize: 12 }}>未配置</Text>
+                <Text style={{ color: theme.textMuted, fontSize: 12 }}>
+                  {platformManaged ? '未覆盖' : '未配置'}
+                </Text>
               )}
             </View>
 
             <Text style={[styles.label, { color: theme.textSecondary }]}>合约模板</Text>
             <Pressable
-              disabled={templateMode === 'global'}
+              disabled={platformManaged}
               onPress={() => {
-                if (templateMode === 'global') return;
+                if (platformManaged) return;
                 setPickerEx(it.exchange);
               }}
               style={[styles.select, { backgroundColor: theme.input, borderColor: theme.border }]}
             >
               <Text style={{ color: selected || it.template ? theme.text : theme.textMuted, flex: 1 }}>
-                {selected?.name || it.template?.name || '请选择模板（单选）'}
+                {selected?.name ||
+                  it.template?.name ||
+                  (platformManaged ? '后台模板未覆盖该交易所' : '请选择模板（单选）')}
                 {(selected || it.template)?.accountStale ? '（账户已失效）' : ''}
               </Text>
-              <Text style={{ color: theme.textSecondary }}>›</Text>
+              {platformManaged ? null : <Text style={{ color: theme.textSecondary }}>›</Text>}
             </Pressable>
             {(selected || it.template)?.accountStale ? (
               <Text style={{ color: theme.warning, fontSize: 11, marginTop: 6 }}>
-                该模板绑定的交易账户已失效，请重新选择
+                {platformManaged
+                  ? '模板账户已失效，请联系管理员'
+                  : '该模板绑定的交易账户已失效，请重新选择'}
               </Text>
             ) : null}
             {tpl ? (
@@ -196,7 +211,7 @@ export function FollowConfigSection({ compact, onChanged }: Props) {
               </Text>
             ) : null}
 
-            {templateMode === 'global' ? null : (
+            {platformManaged ? null : (
             <View style={[styles.actions, compact && { marginTop: 10 }]}>
               <Pressable
                 disabled={busy}
