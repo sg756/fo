@@ -912,8 +912,12 @@ model FollowTemplate {
   maxPrincipal Decimal  @db.Decimal(30, 10) @map("max_principal")
   /// 最少投入总本金：开仓倍数的分子，须大于 0。平仓仍用这个倍数
   minInvestAmount Decimal @default(0) @db.Decimal(30, 10) @map("min_invest_amount")
+  /// 仅自定义比例模板。勾上后开仓倍数 = 用户意向投入 / 比例基准本金
+  userInvestRatio Boolean @default(false) @map("user_invest_ratio")
   /// 首仓占自己合约账户 USDT 的百分比。仅 ruleKind=LADDER 使用
   firstOrderPct Decimal @default(0) @map("first_order_pct") @db.Decimal(10, 4)
+  /// 开仓名义上限，占钱包余额的百分比。默认 50。0=不限制。仅 ruleKind=LADDER 使用
+  maxOpenPct Decimal @default(50) @map("max_open_pct") @db.Decimal(10, 4)
   /// RATIO=开仓倍数模板；LADDER=账户比例补仓模板。两种不能同时应用
   ruleKind String @default("RATIO") @map("rule_kind") @db.VarChar(16)
   active       Boolean  @default(true)
@@ -973,7 +977,7 @@ model FollowTemplateAccount {
   @@map("follow_template_accounts")
 }
 
-/// 用户按交易所的跟单配置：每所最多 1 个模板；开仓倍数取模板，不由用户填写
+/// 用户按交易所的跟单配置：每所最多 1 个模板；自定义模板须填写意向投入金额
 model UserFollowConfig {
   id           String         @id @default(cuid())
   userId       String         @map("user_id")
@@ -981,7 +985,7 @@ model UserFollowConfig {
   exchange     Exchange
   templateId   String         @map("template_id")
   template     FollowTemplate @relation(fields: [templateId], references: [id])
-  /// 保存时写入模板最少投入总本金（列保留，开仓倍数不读此列）
+  /// 用户填写的意向投入金额，不能少于模板最少投入总本金
   investAmount Decimal        @db.Decimal(30, 10) @map("invest_amount")
   /// 限价跟单过期撤单且未成交时，是否按原方向市价追一笔
   chaseOnExpire Boolean       @default(false) @map("chase_on_expire")

@@ -384,7 +384,9 @@ export const AdminApi = {
     unitAmount: number;
     maxPrincipal: number;
     minInvestAmount?: number;
+    userInvestRatio?: boolean;
     firstOrderPct?: number;
+    maxOpenPct?: number;
     addRules?: { multiplier: number }[];
     ruleKind?: 'RATIO' | 'LADDER';
     active?: boolean;
@@ -677,19 +679,6 @@ export const AdminApi = {
   runOnce: () => api('/admin/trade/follower/run-once', { method: 'POST', body: {} }),
   syncFills: () => api('/admin/trade/follower/sync-fills', { method: 'POST', body: {} }),
   cancelExpired: () => api('/admin/trade/follower/cancel-expired', { method: 'POST', body: {} }),
-  /** 同步用户交易所挂单到本地挂单列表（需 userId；目前 BINANCE U 本位） */
-  syncExchangeOpenOrders: (body: { userId: string; exchange?: string }) =>
-    api<{
-      exchange: string;
-      market?: string;
-      userId: string;
-      exchangeOpen: number;
-      created: number;
-      updated: number;
-      skipped: number;
-      closed: number;
-      imported: number;
-    }>('/admin/trade/follower/sync-exchange-open-orders', { method: 'POST', body }),
   /** 单笔/勾选立即撤单（PLACED / CANCEL_FAILED） */
   cancelOrders: (ids: string[]) =>
     api<{
@@ -720,31 +709,6 @@ export const AdminApi = {
       equalCoinName: string;
       logId?: string | null;
     }>('/admin/trade/follower/cancel-by-order-id', { method: 'POST', body }),
-  /** 拉取用户交易所当前挂单（币安 U 本位），拿订单号做撤单测试 */
-  exchangeOpenOrders: (params: { userId: string; exchange?: string }) => {
-    const q = new URLSearchParams();
-    q.set('userId', params.userId);
-    if (params.exchange) q.set('exchange', params.exchange);
-    return api<{
-      exchange: string;
-      market: string;
-      userId: string;
-      total: number;
-      items: Array<{
-        orderId: string;
-        clientOrderId?: string | null;
-        symbol: string;
-        coinName: string;
-        side: string;
-        positionSide: string;
-        type: string;
-        price: string;
-        origQty: string;
-        status: string;
-        time?: string | null;
-      }>;
-    }>(`/admin/trade/exchange-open-orders?${q}`);
-  },
   /** 批量重试 CANCEL_FAILED；ids 空则处理全部（服务端默认最多 50） */
   retryCancelFailed: (body?: { ids?: string[]; take?: number }) =>
     api<{

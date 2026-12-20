@@ -545,26 +545,6 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     return { apiBillID: orderId, clientBillID: '' };
   }
 
-  /** 用 clientOrderId 从币安 openOrders 回查真实 orderId（纠正 JSON number 精度丢失） */
-  private async resolveBinanceOrderIdByClient(
-    userId: string,
-    clientOrderId: string,
-  ): Promise<string | null> {
-    const cid = String(clientOrderId || '').trim();
-    if (!cid || /^(fo_|ch_)/i.test(cid)) return null;
-    try {
-      const fetched = await this.adminFetchExchangeOpenOrders({
-        userId,
-        exchange: 'BINANCE',
-      });
-      const hit = (fetched.items || []).find((o) => String(o.clientOrderId || '') === cid);
-      return hit?.orderId ? String(hit.orderId) : null;
-    } catch (e: any) {
-      this.logger.warn(`按 clientOrderId 回查币安单号失败: ${e?.message || e}`);
-      return null;
-    }
-  }
-
   /** 构造 QueryOrder/CancelOrder 所需的 OrderRecordInfo（对照中间件文档 OrderRecordInfo） */
   private buildOrderRecord(
     account: ApiAccountInfo,
@@ -1019,29 +999,10 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
 
     const clientOrderId =
       dto.clientOrderId || log?.clientOrderId || meta.clientOrderId || undefined;
-    let resolvedOrderId = orderId;
-    // 币安：同步挂单时 JSON number 会把 orderId 弄成 …000；用 clientOrderId 回查真实单号
-    if (dto.exchange === 'BINANCE' && clientOrderId) {
-      const realId = await this.resolveBinanceOrderIdByClient(userId, String(clientOrderId));
-      if (realId) {
-        if (realId !== orderId) {
-          this.logger.warn(
-            `币安撤单单号校正 user=${userId} ${orderId} → ${realId} (client=${clientOrderId})`,
-          );
-          if (log) {
-            await this.prisma.signalFollowLog.update({
-              where: { id: log.id },
-              data: { orderId: realId },
-            });
-          }
-        }
-        resolvedOrderId = realId;
-      }
-    }
 
     const orderCtx: OrderContext = {
       exchange: dto.exchange,
-      orderId: resolvedOrderId,
+      orderId,
       symbol: dto.symbol || log?.symbol || undefined,
       accountType,
       apiCode: dto.apiCode || meta.apiCode,
@@ -1119,7 +1080,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
       }
 
       // 回包成功后再查单：仍挂单/部分成交则不算撤成功（防中间件假成功）
-      const verify = await this.inspectOrderFill(userId, dto.exchange, resolvedOrderId, {
+      const verify = await this.inspectOrderFill(userId, dto.exchange, orderId, {
         symbol: orderCtx.symbol,
         accountType,
         apiCode: orderCtx.apiCode,
@@ -1377,104 +1338,6 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * 运营：拉取用户在交易所的当前挂单（用于拿订单号做撤单测试）。
-   * 中间件无挂单列表接口，币安 U 本位合约直连 GET /fapi/v1/openOrders。
-   */
-  async adminFetchExchangeOpenOrders(params: {
-    userId: string;
-    exchange: Exchange;
-  }) {
-    const userId = String(params.userId || '').trim();
-    if (!userId) throw new BadRequestException('请先选择用户');
-    if (params.exchange !== 'BINANCE') {
-      throw new BadRequestException('目前仅支持 BINANCE（U 本位合约 openOrders）');
-    }
-
-    const cred = await this.keys.getDecrypted(userId, 'BINANCE');
-    if (!cred?.apiKey || !cred?.apiSecret) {
-      throw new BadRequestException('该用户未配置 BINANCE API Key');
-    }
-
-    const base = (
-      process.env.MARKET_BINANCE_FUTURES_URL || 'https://fapi.binance.com'
-    ).replace(/\/$/, '');
-    const timestamp = Date.now();
-    const recvWindow = 5000;
-    const qs = `timestamp=${timestamp}&recvWindow=${recvWindow}`;
-    const signature = createHmac('sha256', cred.apiSecret)
-      .update(qs)
-      .digest('hex');
-    const url = `${base}/fapi/v1/openOrders?${qs}&signature=${signature}`;
-
-    let raw: any;
-    try {
-      const res = await fetch(url, {
-        method: 'GET',
-        headers: { 'X-MBX-APIKEY': cred.apiKey },
-        signal: AbortSignal.timeout(20000),
-      });
-      const text = await res.text();
-      try {
-        raw = text ? JSON.parse(this.protectLargeIdsInJson(text)) : null;
-      } catch {
-        try {
-          raw = text ? JSON.parse(text) : null;
-        } catch {
-          throw new BadRequestException(`币安返回非 JSON: ${text.slice(0, 200)}`);
-        }
-      }
-      if (!res.ok) {
-        const msg = String(raw?.msg || raw?.message || text || `HTTP ${res.status}`).trim();
-        throw new BadRequestException(`拉取币安挂单失败: ${msg}`);
-      }
-    } catch (e: any) {
-      if (e instanceof BadRequestException) throw e;
-      throw new ServiceUnavailableException(
-        `拉取币安挂单失败: ${e?.message || e}（若 Key 做了 IP 白名单，需放行本机出口 IP）`,
-      );
-    }
-
-    const list = Array.isArray(raw) ? raw : [];
-    const items = list.map((o: any) => {
-      const symbol = String(o.symbol || '');
-      const coin = symbol.replace(/USDT$|USDC$|BUSD$/i, '') || symbol;
-      const quote = symbol.endsWith('USDC')
-        ? 'USDC'
-        : symbol.endsWith('BUSD')
-          ? 'BUSD'
-          : 'USDT';
-      return {
-        orderId: String(o.orderId ?? ''),
-        clientOrderId: o.clientOrderId ? String(o.clientOrderId) : null,
-        symbol,
-        coinName: coin,
-        equalCoinName: 'PC',
-        quote,
-        side: String(o.side || ''),
-        positionSide: String(o.positionSide || ''),
-        type: String(o.type || ''),
-        price: o.price != null ? String(o.price) : '',
-        origQty: o.origQty != null ? String(o.origQty) : '',
-        executedQty: o.executedQty != null ? String(o.executedQty) : '',
-        status: String(o.status || ''),
-        time: o.time ? new Date(Number(o.time)).toISOString() : null,
-        updateTime: o.updateTime ? new Date(Number(o.updateTime)).toISOString() : null,
-      };
-    });
-
-    this.logger.log(
-      `拉取交易所挂单 user=${userId} BINANCE futures open=${items.length}`,
-    );
-    return {
-      exchange: 'BINANCE' as const,
-      market: 'usdt-m-futures',
-      userId,
-      total: items.length,
-      items,
-    };
-  }
-
-  /**
    * 运营/对账：币安 U 本位成交 GET /fapi/v1/userTrades + 当前仓 /fapi/v2/positionRisk。
    * 成交接口单次最多 7 天，按窗口翻页。不回传 API Key。
    */
@@ -1621,188 +1484,6 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
       positions,
       trades,
       total: trades.length,
-    };
-  }
-
-  /**
-   * 运营：把用户交易所当前挂单写入本地 signal_follow_logs（PLACED），
-   * 以便出现在挂单列表并可勾选撤单。币安手动挂的远价限价单靠此同步。
-   */
-  async adminSyncExchangeOpenOrders(params: {
-    userId: string;
-    exchange: Exchange;
-  }) {
-    const fetched = await this.adminFetchExchangeOpenOrders(params);
-    const userId = fetched.userId;
-    const exchange = fetched.exchange as Exchange;
-
-    const cfg = await this.prisma.userFollowConfig.findFirst({
-      where: { userId, exchange },
-      include: {
-        template: {
-          select: {
-            allAccounts: true,
-            accounts: { select: { accountGid: true, accountName: true }, take: 2 },
-          },
-        },
-      },
-    });
-    const only = this.singleTemplateAccount(cfg?.template);
-    const accountGid = only.accountGid;
-    const accountName = only.accountName;
-
-    let created = 0;
-    let updated = 0;
-    let skipped = 0;
-    const seenOrderIds = new Set<string>();
-
-    for (const o of fetched.items) {
-      const orderId = String(o.orderId || '').trim();
-      if (!orderId) {
-        skipped++;
-        continue;
-      }
-      seenOrderIds.add(orderId);
-
-      const posRaw = String(o.positionSide || '').toUpperCase();
-      const sideRaw = String(o.side || '').toUpperCase();
-      const positionSide = posRaw.includes('SHORT')
-        ? 'short'
-        : posRaw.includes('LONG')
-          ? 'long'
-          : sideRaw === 'SELL'
-            ? 'short'
-            : 'long';
-      const isOpen =
-        posRaw === 'BOTH' || !posRaw
-          ? true
-          : positionSide === 'long'
-            ? sideRaw === 'BUY'
-            : sideRaw === 'SELL';
-      const coinName = String(o.coinName || '').toUpperCase();
-      const equalCoinName = 'PC';
-      const symbol = `${coinName}/${equalCoinName}`;
-      const orderType = /market/i.test(String(o.type || '')) ? 'market' : 'limit';
-      const signalKey = `exsync:${exchange}:${orderId}`;
-      const orderGid = `exsync:${orderId}`;
-      const requestBody = JSON.stringify({
-        source: 'exchange_sync',
-        price: o.price,
-        amount: o.origQty,
-        exchangeStatus: o.status,
-        exchangeSymbol: o.symbol,
-        side: o.side,
-        positionSide: o.positionSide,
-        syncedAt: new Date().toISOString(),
-      });
-
-      const patch = {
-        success: true,
-        status: 'PLACED' as const,
-        orderId,
-        clientOrderId: o.clientOrderId || undefined,
-        symbol,
-        side: isOpen ? 'open' : 'close',
-        orderType,
-        accountType: 'future',
-        accountGid: accountGid || undefined,
-        accountName: accountName || undefined,
-        coinName,
-        equalCoinName,
-        positionSide,
-        isOpen,
-        expiresAt: null as Date | null,
-        errorMsg: null as string | null,
-        cancelReason: null as string | null,
-        cancelMsg: null as string | null,
-        cancelledAt: null as Date | null,
-        requestBody,
-      };
-
-      const existingByOrder = await this.prisma.signalFollowLog.findFirst({
-        where: {
-          userId,
-          exchange,
-          orderId,
-          status: { in: ['PLACED', 'CANCEL_FAILED', 'PENDING'] },
-        },
-      });
-      if (existingByOrder) {
-        await this.prisma.signalFollowLog.update({
-          where: { id: existingByOrder.id },
-          data: patch,
-        });
-        updated++;
-        continue;
-      }
-
-      const existingByKey = await this.prisma.signalFollowLog.findUnique({
-        where: { signalKey_userId: { signalKey, userId } },
-      });
-      if (existingByKey) {
-        await this.prisma.signalFollowLog.update({
-          where: { id: existingByKey.id },
-          data: patch,
-        });
-        updated++;
-      } else {
-        await this.prisma.signalFollowLog.create({
-          data: {
-            signalKey,
-            orderGid,
-            userId,
-            exchange,
-            ...patch,
-          },
-        });
-        created++;
-      }
-    }
-
-    // 仅清理「交易所同步」来源、且交易所已不存在的本地挂单
-    const staleWhere: Prisma.SignalFollowLogWhereInput = {
-      userId,
-      exchange,
-      status: { in: ['PLACED', 'CANCEL_FAILED'] },
-      signalKey: { startsWith: 'exsync:' },
-    };
-    if (seenOrderIds.size > 0) {
-      staleWhere.OR = [
-        { orderId: null },
-        { orderId: { notIn: [...seenOrderIds] } },
-      ];
-    }
-    const stale = await this.prisma.signalFollowLog.findMany({
-      where: staleWhere,
-      select: { id: true },
-    });
-    let closed = 0;
-    if (stale.length > 0) {
-      const r = await this.prisma.signalFollowLog.updateMany({
-        where: { id: { in: stale.map((x) => x.id) } },
-        data: {
-          status: 'CANCELLED',
-          cancelReason: 'EXCHANGE_SYNC',
-          cancelMsg: '交易所已无此挂单（同步时清理）',
-          cancelledAt: new Date(),
-        },
-      });
-      closed = r.count;
-    }
-
-    this.logger.log(
-      `同步交易所挂单 user=${userId} open=${fetched.total} created=${created} updated=${updated} closed=${closed}`,
-    );
-    return {
-      exchange,
-      market: fetched.market,
-      userId,
-      exchangeOpen: fetched.total,
-      created,
-      updated,
-      skipped,
-      closed,
-      imported: created + updated,
     };
   }
 
@@ -3798,6 +3479,8 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
 
   /** 合约账户 USDT 总额缓存，避免同一轮信号对同一用户反复查余额 */
   private usdtEquityCache = new Map<string, { at: number; usdt: number }>();
+  /** 开仓限制用的账户钱包。没有的币按 0，其他平台通常没有 RWUSD */
+  private ladderWalletCache = new Map<string, { at: number; total: number }>();
 
   /**
    * 账户比例模板的开仓数量。币种和方向跟信号，数量不跟信号数量对齐。
@@ -3818,6 +3501,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     price?: string | number | null;
     firstOrderPct: number;
     addMultipliers: number[];
+    maxOpenPct?: number;
   }): Promise<
     | {
         ok: true;
@@ -3828,7 +3512,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
         step: number;
         multiplier: number;
       }
-    | { ok: true; skip: true; step: number; topped: boolean }
+    | { ok: true; skip: true; step: number; topped?: boolean; capped?: boolean }
     | { ok: false; error: string }
   > {
     const ready = await this.ladderNotional(params);
@@ -3850,14 +3534,13 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     });
     const depth = await this.ladderDepth(params);
     if (!(localQty > 1e-12) || depth <= 0) {
-      return {
-        ok: true,
+      return this.finishLadderOpen(params, {
         amount: firstAmount,
         notional: ready.firstNotional,
         equity: ready.equity,
         step: 0,
         multiplier: 1,
-      };
+      });
     }
     const step = depth;
     if (step - 1 >= params.addMultipliers.length) {
@@ -3873,7 +3556,45 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     if (!Number.isFinite(amount) || amount <= 0) {
       return { ok: false, error: `按账户比例算出的数量无效 ${amount}` };
     }
-    return { ok: true, amount, notional, equity: ready.equity, step, multiplier };
+    return this.finishLadderOpen(params, {
+      amount,
+      notional,
+      equity: ready.equity,
+      step,
+      multiplier,
+    });
+  }
+
+  /** 算出数量后再看开仓名义是否超过钱包余额限制。平仓不走这里。 */
+  private async finishLadderOpen(
+    params: {
+      userId: string;
+      exchange: Exchange;
+      maxOpenPct?: number;
+    },
+    sized: {
+      amount: number;
+      notional: number;
+      equity: number;
+      step: number;
+      multiplier: number;
+    },
+  ): Promise<
+    | {
+        ok: true;
+        amount: number;
+        notional: number;
+        equity: number;
+        step: number;
+        multiplier: number;
+      }
+    | { ok: true; skip: true; step: number; capped: true }
+    | { ok: false; error: string }
+  > {
+    const cap = await this.ladderOpenWithinCap(params, sized.notional);
+    if (!cap.ok) return cap;
+    if (cap.skip) return { ok: true, skip: true, step: sized.step, capped: true };
+    return { ok: true, ...sized };
   }
 
   /**
@@ -4014,19 +3735,115 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     return info?.kind === 'usdc-perp' ? 'USDC' : 'USDT';
   }
 
-  /** 合约里该结算币的 net（可用+占用）。USDT 产品上，有的所把这一行写成 U。 */
+  /**
+   * 合约保证金口径（账户比例开仓）。
+   * 币安联合保证金：RWUSD 可作为 U 本位保证金（USDT/USDC 永续都算）；盈亏记在结算币上，
+   * 结算币可为负，有效可用 ≈ 结算币 + RWUSD（按 1:1，略去 99.9% 折扣）。
+   */
   private futureMarginUsdt(
     assets: { asset?: string; total?: string | number }[],
     asset: 'USDT' | 'USDC' = 'USDT',
   ): number {
     const rows = assets || [];
-    const amount = (name: string) => {
+    const signed = (name: string): number | null => {
       const row = rows.find((a) => String(a.asset || '').trim().toUpperCase() === name);
-      const n = Number(row?.total ?? 0);
-      return Number.isFinite(n) && n > 0 ? n : 0;
+      if (!row) return null;
+      const n = Number(row.total ?? 0);
+      return Number.isFinite(n) ? n : null;
     };
-    if (asset === 'USDC') return amount('USDC');
-    return amount('USDT') || amount('U');
+    const credit = signed('RWUSD') ?? 0;
+    if (asset === 'USDC') return (signed('USDC') ?? 0) + credit;
+    return (signed('USDT') ?? signed('U') ?? signed('USD') ?? 0) + credit;
+  }
+
+  /**
+   * 限制开仓的分母。结算币正负都计入。
+   * RWUSD 只有币安这类账户才有，没有这一行就按 0，不要求其他平台也有。
+   * USDT 没有时依次看 U、USD。
+   */
+  private futureAccountWallet(
+    assets: { asset?: string; total?: string | number }[],
+  ): number {
+    const rows = assets || [];
+    const signed = (name: string): number | null => {
+      const row = rows.find((a) => String(a.asset || '').trim().toUpperCase() === name);
+      if (!row) return null;
+      const n = Number(row.total ?? 0);
+      return Number.isFinite(n) ? n : null;
+    };
+    const usdt = signed('USDT') ?? signed('U') ?? signed('USD') ?? 0;
+    const usdc = signed('USDC') ?? 0;
+    const rwusd = signed('RWUSD') ?? 0;
+    return usdt + usdc + rwusd;
+  }
+
+  private ladderWalletKey(
+    userId: string,
+    exchange: Exchange,
+    accountType: string | null | undefined,
+  ): string {
+    const type = String(accountType || 'future').trim() || 'future';
+    return `${userId}|${exchange}|${type}`;
+  }
+
+  private readFutureAccountWallet(
+    userId: string,
+    exchange: Exchange,
+    accountType: string | null | undefined,
+  ): number | null {
+    const hit = this.ladderWalletCache.get(this.ladderWalletKey(userId, exchange, accountType));
+    if (!hit) return null;
+    return hit.total;
+  }
+
+  /** 该用户在这一所的全部开仓名义：数量 × 开仓均价，多空都加。 */
+  private async openNotionalSum(userId: string, exchange: Exchange): Promise<number | null> {
+    const rows = await this.prisma.userPosition.findMany({
+      where: {
+        userId,
+        exchange,
+        status: UserPositionStatus.OPEN,
+        qty: { gt: 0 },
+      },
+      select: { qty: true, entryPrice: true },
+    });
+    let sum = 0;
+    for (const row of rows) {
+      const qty = Math.abs(Number(row.qty ?? 0));
+      const entry = Number(row.entryPrice ?? 0);
+      if (!(qty > 0)) continue;
+      if (!(entry > 0)) return null;
+      sum += qty * entry;
+    }
+    return sum;
+  }
+
+  /**
+   * 0 或不填不限制。超过钱包余额的该百分比则跳过开仓。
+   * 比较的是已有持仓名义加上即将开的这一笔。
+   */
+  private async ladderOpenWithinCap(
+    params: { userId: string; exchange: Exchange; maxOpenPct?: number },
+    nextNotional: number,
+  ): Promise<{ ok: true; skip?: false } | { ok: true; skip: true } | { ok: false; error: string }> {
+    const pct = Number(params.maxOpenPct ?? 0);
+    if (!(pct > 0)) return { ok: true };
+    if (pct > 100) return { ok: false, error: '限制开仓百分比无效' };
+    const wallet = this.readFutureAccountWallet(params.userId, params.exchange, 'future');
+    if (wallet == null) {
+      return { ok: false, error: '合约余额还没刷新到，无法判断开仓限制' };
+    }
+    if (!(wallet > 0)) {
+      return { ok: false, error: '合约钱包余额为 0，无法按开仓限制开仓' };
+    }
+    const held = await this.openNotionalSum(params.userId, params.exchange);
+    if (held == null) {
+      return { ok: false, error: '持仓开仓均价不完整，无法判断开仓限制' };
+    }
+    if (((held + nextNotional) / wallet) * 100 > pct) {
+      return { ok: true, skip: true };
+    }
+    return { ok: true };
   }
 
   private futureMarginKey(
@@ -4068,6 +3885,10 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
           usdt: this.futureMarginUsdt(assets, asset),
         });
       }
+      this.ladderWalletCache.set(this.ladderWalletKey(userId, exchange, type), {
+        at: now,
+        total: this.futureAccountWallet(assets),
+      });
       return true;
     } catch {
       return false;
@@ -4285,7 +4106,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  /** 开仓倍数 = 模板最少投入总本金 / 比例基准本金。全体用户共用，不读用户填写值。 */
+  /** 开仓倍数 = 模板最少投入总本金 / 比例基准本金。全局模板，以及未勾选按用户投入的自定义模板，用这个。 */
   private templateOpenRatio(template: {
     minInvestAmount?: unknown;
     maxPrincipal?: unknown;
@@ -4294,6 +4115,26 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     const maxP = Number(template?.maxPrincipal ?? 0);
     if (!(minInvest > 0) || !(maxP > 0)) return null;
     return minInvest / maxP;
+  }
+
+  /**
+   * 自定义模板勾了按用户投入时，倍率 = 意向投入 / 比例基准本金。
+   * 意向投入须不少于最少投入。未勾选时仍用模板最少投入。
+   */
+  private userOpenRatio(
+    template: {
+      minInvestAmount?: unknown;
+      maxPrincipal?: unknown;
+      userInvestRatio?: unknown;
+    } | null | undefined,
+    investAmount?: unknown,
+  ): number | null {
+    if (!template?.userInvestRatio) return this.templateOpenRatio(template);
+    const minInvest = Number(template.minInvestAmount ?? 0);
+    const maxP = Number(template.maxPrincipal ?? 0);
+    const invest = Number(investAmount ?? 0);
+    if (!(minInvest > 0) || !(maxP > 0) || !(invest > 0) || invest < minInvest) return null;
+    return invest / maxP;
   }
 
   /** 用户对该信号账户的开仓比例。模板须覆盖该交易所，且勾了全部账户或包含该 GID。 */
@@ -4321,10 +4162,11 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
         template: this.templateScopeWhere(exchange, gid),
       },
       select: {
-        template: { select: { minInvestAmount: true, maxPrincipal: true } },
+        investAmount: true,
+        template: { select: { minInvestAmount: true, maxPrincipal: true, userInvestRatio: true } },
       },
     });
-    return this.templateOpenRatio(cfg?.template);
+    return this.userOpenRatio(cfg?.template, cfg?.investAmount);
   }
 
   /** 仅当模板只绑了一个账户时才有唯一 GID，供展示回填。全部账户或多账户不猜测。 */
@@ -5918,6 +5760,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
             active: true,
             maxPrincipal: true,
             minInvestAmount: true,
+            userInvestRatio: true,
             allAccounts: true,
             accounts: { select: { accountGid: true, accountName: true } },
           },
@@ -5927,7 +5770,10 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     const live = await this.liveMiddlewareAccounts();
     const usable = configs.filter((c) => {
       const t = c.template;
-      if (!t?.active || this.templateOpenRatio(t) == null) return false;
+      if (!t?.active || this.userOpenRatio(t, c.investAmount) == null) return false;
+      const invest = Number(c.investAmount);
+      const minInvest = Number(t.minInvestAmount) || 0;
+      if (!(invest > 0) || invest < minInvest) return false;
       return this.missingTemplateAccounts(t, live).length === 0;
     });
     const stale = configs.some((c) => this.missingTemplateAccounts(c.template, live).length > 0);
@@ -5940,7 +5786,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
         ? `已配置 ${usable.length}/${exchanges.length} 所合约模板`
         : stale
           ? '所选模板的交易账户已失效，请重新选择'
-          : '请先选择合约模板，选择后才能跟随合约',
+          : '请先选择合约模板并填写意向投入金额，金额不能少于最少投入总本金',
     };
   }
 
@@ -5968,6 +5814,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
         unitAmount: Number(t.unitAmount),
         maxPrincipal: Number(t.maxPrincipal),
         minInvestAmount: Number(t.minInvestAmount),
+        userInvestRatio: t.userInvestRatio === true,
         remark: t.remark,
       })),
       total: items.length,
@@ -5976,7 +5823,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * 用户跟单配置：按已绑 Key 的交易所列出（每所最多 1 模板）。
-   * 开仓倍数 = 模板最少投入总本金 / 基准本金，不由用户填写。
+   * 自定义模板勾了按用户投入时，开仓倍数 = 意向投入 / 基准本金；否则仍用最少投入 / 基准本金。
    */
   async listUserFollowConfigs(userId: string) {
     const keys = await this.prisma.exchangeKey.findMany({
@@ -5998,6 +5845,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
               unitAmount: true,
               maxPrincipal: true,
               minInvestAmount: true,
+              userInvestRatio: true,
               active: true,
               exchanges: { select: { exchange: true } },
               accounts: { select: { accountGid: true, accountName: true }, orderBy: { accountName: 'asc' } },
@@ -6038,12 +5886,12 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     const items = exchanges.map((ex) => {
       const c = cfgMap.get(ex);
       const t = c?.template;
-      const ratio = this.templateOpenRatio(t);
+      const ratio = this.userOpenRatio(t, c?.investAmount);
       return {
         exchange: ex,
         hasKey: true,
         templateId: c?.templateId ?? null,
-        investAmount: t ? Number(t.minInvestAmount) : null,
+        investAmount: c ? Number(c.investAmount) : null,
         ratio,
         template: t
           ? {
@@ -6053,6 +5901,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
               unitAmount: Number(t.unitAmount),
               maxPrincipal: Number(t.maxPrincipal),
               minInvestAmount: Number(t.minInvestAmount),
+              userInvestRatio: t.userInvestRatio === true,
               active: t.active,
               accountName: this.accountSummary(t),
               accountStale: accountStale(t),
@@ -6067,6 +5916,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
             unitAmount: Number(x.unitAmount),
             maxPrincipal: Number(x.maxPrincipal),
             minInvestAmount: Number(x.minInvestAmount),
+            userInvestRatio: x.userInvestRatio === true,
             accountName: this.accountSummary(x),
             accountStale: accountStale(x),
             remark: x.remark,
@@ -6095,6 +5945,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
               unitAmount: Number(platformTpl.unitAmount),
               maxPrincipal: Number(platformTpl.maxPrincipal),
               minInvestAmount: Number(platformTpl.minInvestAmount),
+              userInvestRatio: false,
               active: platformTpl.active,
               accountName: this.accountSummary(platformTpl),
               accountStale: accountStale(platformTpl),
@@ -6111,9 +5962,13 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     dto: {
       exchange: Exchange;
       templateId: string;
-      investAmount?: number;
+      investAmount: number;
     },
   ) {
+    const investAmount = Number(dto.investAmount);
+    if (!Number.isFinite(investAmount) || investAmount <= 0) {
+      throw new BadRequestException('请填写意向投入金额');
+    }
     const key = await this.prisma.exchangeKey.findFirst({
       where: { userId, exchange: dto.exchange, active: true },
     });
@@ -6152,6 +6007,9 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     if (!(minInvest > 0)) {
       throw new BadRequestException('模板最少投入总本金无效，请联系管理员');
     }
+    if (investAmount < minInvest) {
+      throw new BadRequestException(`意向投入金额不能少于最少投入总本金 ${minInvest}`);
+    }
 
     const row = await this.prisma.userFollowConfig.upsert({
       where: { userId_exchange: { userId, exchange: dto.exchange } },
@@ -6159,11 +6017,11 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
         userId,
         exchange: dto.exchange,
         templateId: template.id,
-        investAmount: minInvest,
+        investAmount,
       },
       update: {
         templateId: template.id,
-        investAmount: minInvest,
+        investAmount,
       },
       include: {
         template: {
@@ -6173,6 +6031,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
             unitAmount: true,
             maxPrincipal: true,
             minInvestAmount: true,
+            userInvestRatio: true,
             allAccounts: true,
             accounts: { select: { accountName: true }, orderBy: { accountName: 'asc' } },
           },
@@ -6183,14 +6042,15 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     return {
       exchange: row.exchange,
       templateId: row.templateId,
-      investAmount: Number(row.template.minInvestAmount),
-      ratio: this.templateOpenRatio(row.template),
+      investAmount: Number(row.investAmount),
+      ratio: this.userOpenRatio(row.template, row.investAmount),
       template: {
         id: row.template.id,
         name: row.template.name,
         unitAmount: Number(row.template.unitAmount),
         maxPrincipal: savedMax,
         minInvestAmount: Number(row.template.minInvestAmount),
+        userInvestRatio: row.template.userInvestRatio === true,
         accountName: this.accountSummary(row.template),
       },
     };
@@ -6300,6 +6160,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
       where.followConfigs = {
         some: {
           ...(opts?.exchange ? { exchange: opts.exchange } : {}),
+          investAmount: { gt: 0 },
           template: { active: true, maxPrincipal: { gt: 0 }, minInvestAmount: { gt: 0 } },
         },
       };
@@ -6336,6 +6197,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
                 unitAmount: true,
                 maxPrincipal: true,
                 minInvestAmount: true,
+                userInvestRatio: true,
                 active: true,
                 allAccounts: true,
                 accounts: {
@@ -6453,9 +6315,15 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
         const maxPrincipal = t ? Number(t.maxPrincipal) : null;
         const unitAmount = t ? Number(t.unitAmount) : null;
         const hasKey = !!ex && keySet.has(ex);
-        const openRatio = this.templateOpenRatio(t);
+        const openRatio = this.userOpenRatio(t, c.investAmount);
         const staleAccounts = this.missingTemplateAccounts(t, liveAccounts);
-        const templateOk = !!(t && t.active && openRatio != null && staleAccounts.length === 0);
+        const savedInvest = c.investAmount != null ? Number(c.investAmount) : null;
+        const investOk =
+          savedInvest != null &&
+          savedInvest > 0 &&
+          minInvest != null &&
+          savedInvest >= minInvest;
+        const templateOk = !!(t && t.active && openRatio != null && staleAccounts.length === 0 && investOk);
         const ready = u.status === 'ACTIVE' && !!u.followEnabled && hasKey && templateOk;
         if (readyFilter === 'ready' && !ready) continue;
         if (readyFilter === 'blocked' && ready) continue;
@@ -6470,6 +6338,9 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
         else if (staleAccounts.length) blockers.push('模板账户已失效');
         else if (!(maxPrincipal != null && maxPrincipal > 0)) blockers.push('模板基准本金无效');
         else if (!(minInvest != null && minInvest > 0)) blockers.push('模板最少投入总本金无效');
+        if (t && !investOk) {
+          blockers.push('意向投入金额少于最少投入总本金');
+        }
         if (ready && !canOpen) {
           blockers.push(pointBalance <= 0 ? '点卡不足开仓(须大于 0)' : `点卡不足开仓(需≥${openMin})`);
         }
@@ -6492,7 +6363,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
           templateAccountGid: t?.allAccounts
             ? null
             : (t?.accounts || []).map((a: { accountGid: string }) => a.accountGid).join(',') || null,
-          investAmount: minInvest,
+          investAmount: savedInvest,
           maxPrincipal,
           unitAmount,
           openRatio,
@@ -6568,6 +6439,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
         unitAmount: Number(ladderTpl.unitAmount),
         openRatio: 0,
         firstOrderPct: Number(ladderTpl.firstOrderPct) || 0,
+        maxOpenPct: Number(ladderTpl.maxOpenPct) || 0,
         addMultipliers,
       }));
     }
@@ -6631,6 +6503,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
         followConfigs: {
           some: {
             exchange,
+            investAmount: { gt: 0 },
             template: {
               active: true,
               maxPrincipal: { gt: 0 },
@@ -6664,6 +6537,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
                 unitAmount: true,
                 maxPrincipal: true,
                 minInvestAmount: true,
+                userInvestRatio: true,
                 accounts: { select: { accountGid: true, accountName: true } },
               },
             },
@@ -6673,13 +6547,19 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     });
 
     return users
-      .filter((u) => this.missingTemplateAccounts(u.followConfigs[0]?.template, liveAccounts).length === 0)
+      .filter((u) => {
+        const cfg = u.followConfigs[0];
+        if (this.missingTemplateAccounts(cfg?.template, liveAccounts).length > 0) return false;
+        const invest = cfg ? Number(cfg.investAmount) : 0;
+        const minInvest = cfg?.template ? Number(cfg.template.minInvestAmount) : 0;
+        return invest > 0 && minInvest > 0 && invest >= minInvest && this.userOpenRatio(cfg?.template, invest) != null;
+      })
       .map((u) => {
         const cfg = u.followConfigs[0];
         const minInvest = cfg?.template ? Number(cfg.template.minInvestAmount) : 0;
         const maxPrincipal = cfg?.template ? Number(cfg.template.maxPrincipal) : 0;
         const unitAmount = cfg?.template ? Number(cfg.template.unitAmount) : 0;
-        const ratio = this.templateOpenRatio(cfg?.template) ?? 0;
+        const ratio = this.userOpenRatio(cfg?.template, cfg?.investAmount) ?? 0;
         return {
           id: u.id,
           email: u.email,
@@ -6687,10 +6567,10 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
           templateId: cfg?.templateId ?? null,
           templateName: cfg?.template?.name ?? null,
           templateAccountGid: signalAccountGid,
-          investAmount: minInvest,
+          investAmount: cfg ? Number(cfg.investAmount) : minInvest,
           maxPrincipal,
           unitAmount,
-          /** 开仓数量比例 = 模板最少投入总本金 / 基准本金 */
+          /** 未勾按用户投入时 = 最少投入 / 基准本金；勾上后 = 意向投入 / 基准本金 */
           openRatio: ratio,
           firstOrderPct: 0,
           addMultipliers: [] as number[],
@@ -6823,10 +6703,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
                 if (!asset) continue;
                 const amount = Number(a.total ?? a.free ?? 0);
                 if (!Number.isFinite(amount) || amount === 0) continue;
-                const px =
-                  asset === 'USDT' || asset === 'USD' || asset === 'USDC'
-                    ? 1
-                    : this.market.getPrice(asset) ?? 0;
+                const px = this.market.getPrice(asset) ?? 0;
                 const usdtNum = amount * px;
                 accSum += usdtNum;
                 assets.push({

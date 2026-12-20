@@ -5,6 +5,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
@@ -16,6 +17,7 @@ import { confirm, notify } from '../utils/notify';
 
 type Draft = {
   templateId: string;
+  investText: string;
 };
 
 type Props = {
@@ -47,7 +49,10 @@ export function FollowConfigSection({ compact, onChanged }: Props) {
       setTemplateMode(mode === 'global' || mode === 'ladder' ? mode : 'custom');
       const next: Record<string, Draft> = {};
       for (const it of r.items || []) {
-        next[it.exchange] = { templateId: it.templateId || '' };
+        next[it.exchange] = {
+          templateId: it.templateId || '',
+          investText: it.investAmount != null ? String(it.investAmount) : '',
+        };
       }
       setDrafts(next);
     } catch {
@@ -82,11 +87,25 @@ export function FollowConfigSection({ compact, onChanged }: Props) {
       notify('请选择合约模板', `请先为 ${exchangeName(exchange)} 选择合约模板，选择后才能跟随合约`);
       return;
     }
+    const invest = Number(d.investText);
+    if (!Number.isFinite(invest) || invest <= 0) {
+      notify('请填写意向投入金额', '选择自定义模板后必须填写意向投入金额');
+      return;
+    }
+    const selectedTpl = items
+      .find((i) => i.exchange === exchange)
+      ?.templates.find((t) => t.id === d.templateId);
+    const minInvest = Number(selectedTpl?.minInvestAmount ?? 0);
+    if (minInvest > 0 && invest < minInvest) {
+      notify('意向投入金额过低', `不能少于最少投入总本金 ${minInvest}`);
+      return;
+    }
     setSavingEx(exchange);
     try {
       await TradeApi.saveFollowConfig({
         exchange,
         templateId: d.templateId,
+        investAmount: invest,
       });
       await load();
       onChanged?.();
@@ -99,7 +118,7 @@ export function FollowConfigSection({ compact, onChanged }: Props) {
   };
 
   const clearOne = (exchange: ExchangeCode) => {
-    confirm('清除配置', `确定清除 ${exchangeName(exchange)} 的合约模板？`, {
+    confirm('清除配置', `确定清除 ${exchangeName(exchange)} 的合约模板和意向投入金额？`, {
       confirmText: '清除',
       destructive: true,
       onConfirm: async () => {
@@ -127,7 +146,7 @@ export function FollowConfigSection({ compact, onChanged }: Props) {
         <Text style={{ color: theme.textMuted, textAlign: 'center' }}>
           {platformManaged
             ? '请先绑定至少一个交易所 API Key'
-            : '请先绑定至少一个交易所 API Key，再选择合约模板'}
+            : '请先绑定至少一个交易所 API Key，再选择合约模板并填写意向投入金额'}
         </Text>
       </View>
     );
@@ -148,12 +167,21 @@ export function FollowConfigSection({ compact, onChanged }: Props) {
       ) : null}
 
       {items.map((it) => {
-        const d = drafts[it.exchange] || { templateId: '' };
+        const d = drafts[it.exchange] || { templateId: '', investText: '' };
         const selected = it.templates.find((t) => t.id === d.templateId);
         const tpl = selected || it.template;
         const minInvest = tpl ? Number(tpl.minInvestAmount) : 0;
         const base = tpl ? Number(tpl.maxPrincipal) : 0;
-        const ratioPreview = minInvest > 0 && base > 0 ? minInvest / base : null;
+        const invest = Number(d.investText);
+        const byUserInvest = !!tpl?.userInvestRatio && !platformManaged;
+        const ratioPreview =
+          base > 0 && byUserInvest
+            ? Number.isFinite(invest) && invest >= minInvest && minInvest > 0
+              ? invest / base
+              : null
+            : minInvest > 0 && base > 0
+              ? minInvest / base
+              : null;
         const busy = savingEx === it.exchange;
 
         return (
@@ -203,8 +231,35 @@ export function FollowConfigSection({ compact, onChanged }: Props) {
                 最少投入总本金 {minInvest > 0 ? minInvest : '未设置'}
                 {' · '}基准本金 {base}
                 {tpl.unitAmount > 0 ? ` · 单笔最小 ${tpl.unitAmount}` : ''}
+                {byUserInvest ? ' · 按用户投入比例' : ''}
               </Text>
             ) : null}
+            {platformManaged ? null : (
+              <>
+                <Text style={[styles.label, { color: theme.textSecondary, marginTop: 12 }]}>意向投入金额</Text>
+                <TextInput
+                  value={d.investText}
+                  onChangeText={(text) =>
+                    setDrafts((prev) => ({
+                      ...prev,
+                      [it.exchange]: { ...d, investText: text.replace(/[^\d.]/g, '') },
+                    }))
+                  }
+                  keyboardType="decimal-pad"
+                  placeholder={minInvest > 0 ? `不能少于 ${minInvest}` : '请填写意向投入金额'}
+                  placeholderTextColor={theme.textMuted}
+                  style={[
+                    styles.input,
+                    { backgroundColor: theme.input, borderColor: theme.border, color: theme.text },
+                  ]}
+                />
+                {Number.isFinite(invest) && invest > 0 && minInvest > 0 && invest < minInvest ? (
+                  <Text style={{ color: theme.danger, fontSize: 11, marginTop: 6 }}>
+                    不能少于最少投入总本金 {minInvest}
+                  </Text>
+                ) : null}
+              </>
+            )}
             {ratioPreview != null ? (
               <Text style={{ color: theme.primary, fontSize: 11, marginTop: 6 }}>
                 预估开仓比例 ×{ratioPreview.toFixed(4)}
@@ -254,7 +309,10 @@ export function FollowConfigSection({ compact, onChanged }: Props) {
                       if (!pickerEx) return;
                       setDrafts((prev) => ({
                         ...prev,
-                        [pickerEx]: { templateId: t.id },
+                        [pickerEx]: {
+                          templateId: t.id,
+                          investText: prev[pickerEx]?.investText || '',
+                        },
                       }));
                       setPickerEx(null);
                     }}
@@ -273,6 +331,7 @@ export function FollowConfigSection({ compact, onChanged }: Props) {
                     <Text style={{ color: theme.textMuted, fontSize: 12, marginTop: 4 }}>
                       最少投入 {Number(t.minInvestAmount) > 0 ? t.minInvestAmount : '未设置'}
                       {' · '}基准 {t.maxPrincipal}
+                      {t.userInvestRatio ? ' · 按用户投入' : ''}
                       {t.accountName ? ` · ${t.accountName}` : ''}
                     </Text>
                   </Pressable>
@@ -297,6 +356,13 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  input: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 15,
   },
   actions: { flexDirection: 'row', gap: 10, marginTop: 14 },
   btn: { flex: 1, borderRadius: 10, paddingVertical: 11, alignItems: 'center' },

@@ -194,35 +194,6 @@ export function TradeLogsPage() {
     }
   }
 
-  async function syncExchangeOpenOrders() {
-    const uid = userId || applied.userId;
-    if (!uid) {
-      toast('请先在筛选里选择用户，再同步交易所挂单', 'err');
-      return;
-    }
-    const ex = (exchange || applied.exchange || 'BINANCE').toUpperCase();
-    setBusy('同步交易所挂单');
-    try {
-      const res = await AdminApi.syncExchangeOpenOrders({
-        userId: uid,
-        exchange: ex,
-      });
-      toast(
-        `已同步 ${res.exchangeOpen} 笔交易所挂单：新增 ${res.created} · 更新 ${res.updated}` +
-          (res.closed ? ` · 清理本地 ${res.closed}` : ''),
-        'ok',
-      );
-      if (!applied.userId) {
-        setApplied((prev) => ({ ...prev, userId: uid, exchange: ex === 'BINANCE' ? ex : prev.exchange }));
-      }
-      await load();
-    } catch (e: any) {
-      toast(e.message || '同步失败', 'err');
-    } finally {
-      setBusy('');
-    }
-  }
-
   return (
     <div className="page-list">
       <div className="card">
@@ -269,14 +240,6 @@ export function TradeLogsPage() {
             }
           >
             过期撤单
-          </button>
-          <button
-            className="ghost"
-            disabled={!!busy}
-            title="先在筛选里选择用户；把币安当前挂单写入本地挂单列表"
-            onClick={() => void syncExchangeOpenOrders()}
-          >
-            {busy === '同步交易所挂单' ? '同步中…' : '同步交易所挂单'}
           </button>
         </div>
       </div>

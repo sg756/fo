@@ -221,8 +221,12 @@ class UpsertFollowTemplateDto {
   @IsNumber() @Min(0) maxPrincipal: number;
   /** 最少投入总本金（开仓倍数分子，须大于 0） */
   @IsOptional() @IsNumber() @Min(0) minInvestAmount?: number;
+  /** 仅自定义比例模板。勾上后按用户意向投入计算开仓倍数 */
+  @IsOptional() @IsBoolean() userInvestRatio?: boolean;
   /** 首仓占自己合约账户 USDT 的百分比。0 表示开仓仍用开仓倍数 */
   @IsOptional() @IsNumber() @Min(0) firstOrderPct?: number;
+  /** 开仓名义超过钱包余额的该百分比后不再开仓。不传默认 50。0 表示不限制 */
+  @IsOptional() @IsNumber() @Min(0) maxOpenPct?: number;
   /** 补仓倍率，按顺序。第 1 个是第一次补仓 */
   @IsOptional() @IsArray() addRules?: { multiplier?: number }[];
   @IsOptional() @IsBoolean() active?: boolean;
@@ -240,8 +244,8 @@ class UserCustomTemplateDto {
 class UpsertUserFollowConfigDto {
   @IsEnum(Exchange) exchange: Exchange;
   @IsString() @MinLength(1) templateId: string;
-  /** 已废弃：开仓倍数由模板计算，客户端可不传 */
-  @IsOptional() @IsNumber() @Min(0) investAmount?: number;
+  /** 自定义模板必填。不能少于模板最少投入总本金 */
+  @IsNumber() @Min(0) investAmount: number;
 }
 
 @UseGuards(JwtAuthGuard)
@@ -277,7 +281,7 @@ export class TradeController {
     return this.trade.listActiveFollowTemplates(exchange);
   }
 
-  /** 用户按交易所的跟单配置（只选模板） */
+  /** 用户按交易所的跟单配置（选模板并填写意向投入金额） */
   @Get('follow-configs')
   listFollowConfigs(@CurrentUser('sub') userId: string) {
     return this.trade.listUserFollowConfigs(userId);
@@ -622,33 +626,6 @@ export class TradeAdminController {
   }
 
   /**
-   * 运营：拉取用户交易所当前挂单（币?U 本位），用于复制订单号做撤单测试?   * 中间件无挂单列表，直连币?openOrders?   */
-  @Get('exchange-open-orders')
-  async exchangeOpenOrders(
-    @Query('userId') userId: string,
-    @Query('exchange') exchange: string,
-    @CurrentUser('sub') actorId: string,
-  ) {
-    if (!userId?.trim()) throw new BadRequestException('请选择用户');
-    const ex = (exchange || 'BINANCE').toUpperCase() as Exchange;
-    if (!Object.values(Exchange).includes(ex)) {
-      throw new BadRequestException('无效交易所');
-    }
-    const res = await this.trade.adminFetchExchangeOpenOrders({
-      userId: userId.trim(),
-      exchange: ex,
-    });
-    await this.audit.log({
-      actorId,
-      action: 'FETCH_EXCHANGE_OPEN_ORDERS',
-      targetType: 'User',
-      targetId: userId.trim(),
-      detail: { exchange: ex, total: res.total },
-    });
-    return res;
-  }
-
-  /**
    * 运营对账：直连币安 U 本位 userTrades + positionRisk（用该用户已存 Key，不回传密钥）
    * query: userId / exchange=BINANCE / symbol=TUTUSDT / lookbackDays=21
    */
@@ -682,33 +659,6 @@ export class TradeAdminController {
         trades: res.total,
         positions: res.positions.length,
       },
-    });
-    return res;
-  }
-
-  /**
-   * 运营：同步用户交易所挂单 ?本地挂单列表（signal_follow_logs PLACED）?   * 用于币安手动挂的远价限价单出现在挂单列表并可撤单?   */
-  @Post('follower/sync-exchange-open-orders')
-  async syncExchangeOpenOrders(
-    @Body() body: { userId?: string; exchange?: string },
-    @CurrentUser('sub') actorId: string,
-  ) {
-    const userId = String(body?.userId || '').trim();
-    if (!userId) throw new BadRequestException('请先选择用户');
-    const ex = (body?.exchange || 'BINANCE').toUpperCase() as Exchange;
-    if (!Object.values(Exchange).includes(ex)) {
-      throw new BadRequestException('无效交易所');
-    }
-    const res = await this.trade.adminSyncExchangeOpenOrders({
-      userId,
-      exchange: ex,
-    });
-    await this.audit.log({
-      actorId,
-      action: 'SYNC_EXCHANGE_OPEN_ORDERS',
-      targetType: 'User',
-      targetId: userId,
-      detail: res,
     });
     return res;
   }
@@ -1057,9 +1007,11 @@ export class TradeAdminController {
     unitAmount: unknown;
     maxPrincipal: unknown;
     minInvestAmount: unknown;
+    userInvestRatio?: boolean | null;
     active: boolean;
     isGlobal: boolean;
     firstOrderPct?: unknown;
+    maxOpenPct?: unknown;
     ruleKind?: string | null;
     remark: string | null;
     createdAt: Date;
@@ -1081,7 +1033,9 @@ export class TradeAdminController {
       unitAmount: Number(t.unitAmount),
       maxPrincipal: Number(t.maxPrincipal),
       minInvestAmount: Number(t.minInvestAmount),
+      userInvestRatio: t.ruleKind !== 'LADDER' && !t.isGlobal && t.userInvestRatio === true,
       firstOrderPct: Number(t.firstOrderPct ?? 0),
+      maxOpenPct: Number(t.maxOpenPct ?? 0),
       ruleKind: t.ruleKind === 'LADDER' ? 'LADDER' : 'RATIO',
       addRules: (t.addRules || [])
         .slice()
@@ -1127,12 +1081,15 @@ export class TradeAdminController {
       throw new BadRequestException('单笔最小金额无效');
     }
     const isGlobal = ruleKind === 'LADDER' ? false : dto.isGlobal === true;
+    const userInvestRatio = ruleKind === 'RATIO' && !isGlobal && dto.userInvestRatio === true;
     await this.trade.assertGlobalTemplateMark(dto.id, isGlobal);
     let maxPrincipal = Number(dto.maxPrincipal);
     let minInvest = Number(dto.minInvestAmount ?? 0);
     let firstOrderPct = Number(dto.firstOrderPct ?? 0);
+    let maxOpenPct = dto.maxOpenPct == null ? 50 : Number(dto.maxOpenPct);
     if (ruleKind === 'RATIO') {
       firstOrderPct = 0;
+      maxOpenPct = 0;
       if (!Number.isFinite(maxPrincipal) || maxPrincipal <= 0) {
         throw new BadRequestException('比例基准本金无效');
       }
@@ -1147,6 +1104,9 @@ export class TradeAdminController {
       minInvest = 0;
       if (!Number.isFinite(firstOrderPct) || firstOrderPct <= 0 || firstOrderPct > 100) {
         throw new BadRequestException('首仓比例须大于 0 且不超过 100%');
+      }
+      if (!Number.isFinite(maxOpenPct) || maxOpenPct < 0 || maxOpenPct > 100) {
+        throw new BadRequestException('限制开仓百分比须为 0，或大于 0 且不超过 100');
       }
     }
     const addMultipliers: number[] = [];
@@ -1186,7 +1146,9 @@ export class TradeAdminController {
       unitAmount: ruleKind === 'LADDER' ? 0 : dto.unitAmount,
       maxPrincipal,
       minInvestAmount: minInvest,
+      userInvestRatio,
       firstOrderPct,
+      maxOpenPct,
       ruleKind,
       active: dto.active ?? true,
       isGlobal,
@@ -1264,7 +1226,9 @@ export class TradeAdminController {
         unitAmount: Number(row.unitAmount),
         maxPrincipal: Number(row.maxPrincipal),
         minInvestAmount: Number(row.minInvestAmount),
+        userInvestRatio: row.userInvestRatio === true,
         firstOrderPct: Number(row.firstOrderPct),
+        maxOpenPct: Number(row.maxOpenPct),
         addRules: row.addRules.map((r) => Number(r.multiplier)),
         active: row.active,
       },

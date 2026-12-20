@@ -130,9 +130,7 @@ export function HomeScreen() {
             onPress={() => navigation.navigate('TradeSettings')}
             style={styles.bannerBtn}
           >
-            <Text style={[styles.bannerBtnText, { color: theme.primary }]}>
-              {followOn ? '合约设置' : '开启合约'}
-            </Text>
+            <Text style={[styles.bannerBtnText, { color: theme.primary }]}>合约设置</Text>
           </Pressable>
         </View>
       </LinearGradientLike>

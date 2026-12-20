@@ -133,7 +133,7 @@ export function FollowersPage() {
     <div className="page-list">
       <p className="hint">
         按用户、交易所一行。条件下拉选可自动跟单（已审核、已开始交易、已绑 Key、已选模板）、不可自动跟单，或全部。状态列写明缺什么。开仓倍数
-        = 模板最少投入总本金 ÷ 基准本金。开仓另需点卡 ≥ {openMin || 0}。
+        默认 = 模板最少投入总本金 ÷ 基准本金。自定义模板勾了按用户投入比例时，改用该用户意向投入 ÷ 基准本金。开仓另需点卡 ≥ {openMin || 0}。
       </p>
       {err ? <p className="err">{err}</p> : null}
 
@@ -199,7 +199,7 @@ export function FollowersPage() {
                 <th style={{ width: 180 }}>邮箱</th>
                 <th style={{ width: 88 }}>交易所</th>
                 <th style={{ width: 140 }}>所选模板</th>
-                <th style={{ width: 96 }}>最少投入</th>
+                <th style={{ width: 96 }}>投入本金</th>
                 <th style={{ width: 96 }}>基准本金</th>
                 <th style={{ width: 88 }}>开仓比例</th>
                 <th style={{ width: 88 }}>点卡</th>

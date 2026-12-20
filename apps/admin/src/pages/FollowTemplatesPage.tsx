@@ -75,9 +75,11 @@ export function FollowTemplatesPage() {
   const [unitAmount, setUnitAmount] = useState('');
   const [maxPrincipal, setMaxPrincipal] = useState('');
   const [minInvestAmount, setMinInvestAmount] = useState('');
+  const [userInvestRatio, setUserInvestRatio] = useState(false);
   const [active, setActive] = useState(true);
   const [isGlobal, setIsGlobal] = useState(false);
   const [firstOrderPct, setFirstOrderPct] = useState('0.5');
+  const [maxOpenPct, setMaxOpenPct] = useState('50');
   const [addRules, setAddRules] = useState<string[]>([]);
   const [rulesDraft, setRulesDraft] = useState<string[]>([]);
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -153,9 +155,11 @@ export function FollowTemplatesPage() {
     setUnitAmount('');
     setMaxPrincipal('');
     setMinInvestAmount('');
+    setUserInvestRatio(false);
     setActive(true);
     setIsGlobal(false);
     setFirstOrderPct('0.5');
+    setMaxOpenPct('50');
     setAddRules([]);
     setRemark('');
   }
@@ -167,9 +171,11 @@ export function FollowTemplatesPage() {
     if (kind === 'ladder') {
       setIsGlobal(false);
       setFirstOrderPct('0.5');
+      setMaxOpenPct('50');
     } else {
       setIsGlobal(asGlobal);
       setFirstOrderPct('0');
+      setMaxOpenPct('50');
     }
     setFormOpen(true);
     void loadAccountOptions();
@@ -182,9 +188,11 @@ export function FollowTemplatesPage() {
     if (next === 'ladder') {
       setIsGlobal(false);
       setFirstOrderPct((v) => (Number(v) > 0 ? v : '0.5'));
+      setMaxOpenPct((v) => (String(v).trim() ? v : '50'));
     } else {
       setIsGlobal(true);
       setFirstOrderPct('0');
+      setMaxOpenPct('50');
       setRulesOpen(false);
     }
   }
@@ -215,10 +223,12 @@ export function FollowTemplatesPage() {
     setUnitAmount(String(t.unitAmount ?? ''));
     setMaxPrincipal(String(t.maxPrincipal ?? ''));
     setMinInvestAmount(String(t.minInvestAmount ?? ''));
+    setUserInvestRatio(!!t.userInvestRatio && !t.isGlobal && t.ruleKind !== 'LADDER');
     setActive(t.active !== false);
     setFormKind(t.ruleKind === 'LADDER' ? 'ladder' : 'ratio');
     setIsGlobal(!!t.isGlobal && t.ruleKind !== 'LADDER');
     setFirstOrderPct(String(t.firstOrderPct ?? 0));
+    setMaxOpenPct(String(t.maxOpenPct ?? 50));
     setAddRules(
       (Array.isArray(t.addRules) ? t.addRules : []).map((r: any) =>
         String(r.multiplier ?? r),
@@ -340,6 +350,12 @@ export function FollowTemplatesPage() {
       toast('首仓比例须大于 0 且不超过 100', 'err');
       return;
     }
+    const capText = String(maxOpenPct).trim();
+    const cap = capText ? Number(capText) : 50;
+    if (ladder && (!Number.isFinite(cap) || cap < 0 || cap > 100)) {
+      toast('限制开仓百分比须为 0，或大于 0 且不超过 100', 'err');
+      return;
+    }
     const multipliers = addRules.map((x) => {
       const text = String(x).trim();
       return text ? Number(text) : 0;
@@ -365,10 +381,12 @@ export function FollowTemplatesPage() {
         unitAmount: ladder ? 0 : ua,
         maxPrincipal: ladder ? 0 : mp,
         minInvestAmount: ladder ? 0 : mi,
+        userInvestRatio: !ladder && !isGlobal && userInvestRatio,
         active,
         isGlobal: ladder ? false : isGlobal,
         ruleKind: ladder ? 'LADDER' : 'RATIO',
         firstOrderPct: ladder ? pct : 0,
+        maxOpenPct: ladder ? cap : 0,
         addRules: ladder ? multipliers.map((multiplier) => ({ multiplier })) : [],
         remark: remark.trim() || undefined,
       });
@@ -584,7 +602,11 @@ export function FollowTemplatesPage() {
                     {Number(t.firstOrderPct) > 0 ? (
                       <div className="hint">
                         首仓 {fmtAmt(t.firstOrderPct)}% · 补仓 {(t.addRules || []).length} 档
+                        {Number(t.maxOpenPct) > 0 ? ` · 限制开仓 ${fmtAmt(t.maxOpenPct)}%` : ''}
                       </div>
+                    ) : null}
+                    {t.userInvestRatio && !t.isGlobal && t.ruleKind !== 'LADDER' ? (
+                      <div className="hint">按用户投入比例</div>
                     ) : null}
                     {t.isGlobal && globalApplied ? (
                       <span className="badge ok" style={{ marginLeft: 6 }}>已应用</span>
@@ -907,6 +929,24 @@ export function FollowTemplatesPage() {
             </div>
             ) : null}
 
+            {formKind === 'ratio' && !isGlobal ? (
+              <div className="tpl-checks" style={{ marginTop: 12 }}>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={userInvestRatio}
+                    onChange={(e) => setUserInvestRatio(e.target.checked)}
+                  />
+                  按用户投入比例
+                </label>
+                <span className="hint">
+                  {userInvestRatio
+                    ? '开仓倍数 = 用户意向投入 ÷ 比例基准本金。意向投入仍不能少于最少投入总本金。'
+                    : '不勾时，开仓倍数 = 最少投入总本金 ÷ 比例基准本金。'}
+                </span>
+              </div>
+            ) : null}
+
             {formKind === 'ladder' ? (
               <div className="tpl-ladder">
                 <div className="tpl-ladder-block">
@@ -919,6 +959,17 @@ export function FollowTemplatesPage() {
                     />
                   </div>
                   <p className="hint">没有这方向的仓时，名义金额 = 该用户合约里这一档结算币 × 这个百分比。USDT 永续用 USDT，USDC 永续用 USDC，跟信号的产品码走。平仓按这一档实际开出来的数量平。</p>
+                </div>
+                <div className="tpl-ladder-block">
+                  <div className="tpl-inline">
+                    <label>限制开仓 %</label>
+                    <input
+                      value={maxOpenPct}
+                      onChange={(e) => setMaxOpenPct(e.target.value)}
+                      placeholder="50"
+                    />
+                  </div>
+                  <p className="hint">超过余额的百分比就不再开仓了，只平仓。</p>
                 </div>
                 <div className="tpl-ladder-block">
                   <label>补仓倍率</label>
@@ -943,7 +994,9 @@ export function FollowTemplatesPage() {
                   ? '保存后在「账户比例模板」里点「应用」。应用后会取消开仓倍数模板和用户自选。'
                   : isGlobal
                     ? '全系统只能有一个开仓倍数全局模板。应用后会取消账户比例模板和用户自选。'
-                    : '开仓倍数 = 最少投入总本金 ÷ 比例基准本金。'}
+                    : userInvestRatio
+                      ? '开仓倍数 = 用户意向投入 ÷ 比例基准本金。'
+                      : '开仓倍数 = 最少投入总本金 ÷ 比例基准本金。'}
               </span>
             </div>
 

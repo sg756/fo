@@ -358,6 +358,7 @@ export type FollowTemplateOption = {
   unitAmount: number;
   maxPrincipal: number;
   minInvestAmount?: number;
+  userInvestRatio?: boolean;
   accountName?: string | null;
   /** 绑定的中间件账户已删除或已切换 */
   accountStale?: boolean;
@@ -490,7 +491,7 @@ export const TradeApi = {
       /** global/ladder=后台已应用平台模板，App 无需再选；custom=用户自选 */
       templateMode?: 'global' | 'ladder' | 'custom';
     }>('/trade/follow-configs'),
-  saveFollowConfig: (body: { exchange: ExchangeCode; templateId: string }) =>
+  saveFollowConfig: (body: { exchange: ExchangeCode; templateId: string; investAmount: number }) =>
     api('/trade/follow-configs', { method: 'POST', body }),
   deleteFollowConfig: (exchange: ExchangeCode) =>
     api(`/trade/follow-configs/${exchange}`, { method: 'DELETE' }),

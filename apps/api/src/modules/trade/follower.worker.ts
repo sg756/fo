@@ -1743,6 +1743,7 @@ export class FollowerWorker implements OnModuleInit, OnModuleDestroy {
         price: signal.price,
         firstOrderPct,
         addMultipliers: Array.isArray((u as any).addMultipliers) ? (u as any).addMultipliers : [],
+        maxOpenPct: Number((u as any).maxOpenPct) || 0,
       };
       if (signal.isOpen && ladderOn) {
         const sized = await this.trade.sizeAccountLadder(ladderParams);
@@ -1767,9 +1768,11 @@ export class FollowerWorker implements OnModuleInit, OnModuleDestroy {
             userId: u.id,
             accountGid,
             accountName,
-            errorMsg: sized.topped
-              ? '不补仓:已到顶'
-              : `不补仓:首仓金额 No.${sized.step} 未填写倍率`,
+            errorMsg: sized.capped
+              ? '不开仓:开仓名义超过余额限制'
+              : sized.topped
+                ? '不补仓:已到顶'
+                : `不补仓:首仓金额 No.${sized.step} 未填写倍率`,
           });
           continue;
         }

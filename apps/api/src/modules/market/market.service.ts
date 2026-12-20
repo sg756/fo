@@ -370,9 +370,15 @@ export class MarketService implements OnModuleInit, OnModuleDestroy {
     return { items, updatedAt, error: this.lastError };
   }
 
+  /** 按 1 USDT 计价的稳定资产（含币安合约信用 RWUSD） */
+  isUsdPeggedAsset(asset: string): boolean {
+    const a = String(asset || '').trim().toUpperCase();
+    return a === 'USDT' || a === 'USD' || a === 'USDC' || a === 'RWUSD';
+  }
+
   /** 资产计价: 返回 baseAsset -> USDT 价（Binance 现货缓存，兼容旧逻辑） */
   priceMap(): Record<string, number> {
-    const map: Record<string, number> = { USDT: 1, USD: 1, USDC: 1 };
+    const map: Record<string, number> = { USDT: 1, USD: 1, USDC: 1, RWUSD: 1 };
     for (const t of this.tickers.values()) {
       const base = t.pair.split('/')[0];
       if (base) map[base] = t.priceNum;
@@ -468,7 +474,7 @@ export class MarketService implements OnModuleInit, OnModuleDestroy {
   ): number | null {
     const a = String(asset || '').trim().toUpperCase();
     if (!a) return null;
-    if (a === 'USDT' || a === 'USD' || a === 'USDC') return 1;
+    if (this.isUsdPeggedAsset(a)) return 1;
 
     const market = opts?.market === 'spot' ? 'spot' : 'future';
     const apiCode = String(opts?.apiCode || '').trim().toLowerCase() || undefined;
@@ -502,11 +508,11 @@ export class MarketService implements OnModuleInit, OnModuleDestroy {
   private normalizeQuery(q: string | ExchangePriceQuery): ExchangePriceQuery | null {
     if (typeof q === 'string') {
       const coin = q.trim().toUpperCase();
-      if (!coin || coin === 'USDT' || coin === 'USD' || coin === 'USDC') return null;
+      if (!coin || this.isUsdPeggedAsset(coin)) return null;
       return { exchange: 'BINANCE', coinName: coin, market: 'spot' };
     }
     const coin = String(q.coinName || '').trim().toUpperCase();
-    if (!coin || coin === 'USDT' || coin === 'USD' || coin === 'USDC') return null;
+    if (!coin || this.isUsdPeggedAsset(coin)) return null;
     const exchange = String(q.exchange || 'BINANCE').trim().toUpperCase() || 'BINANCE';
     const market = q.market === 'spot' ? 'spot' : 'future';
     const apiCode = String(q.apiCode || '').trim().toLowerCase() || undefined;

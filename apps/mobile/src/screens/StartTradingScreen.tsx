@@ -55,7 +55,7 @@ export function StartTradingScreen() {
     {
       ok: !!check?.followConfigReady,
       label: '合约模板',
-      tip: check?.followConfigHint || '请先选择合约模板，选择后才能跟随合约',
+      tip: check?.followConfigHint || '请先选择合约模板并填写意向投入金额',
     },
     {
       ok: check?.channelReady !== false,
@@ -75,7 +75,7 @@ export function StartTradingScreen() {
   ];
   const ready = !!check?.canStart;
   const following = !!check?.followEnabled;
-  /** 账号/Key/模板未齐才去「开启合约」页；健康代理不足留在本页提示 */
+  /** 账号/Key/模板未齐才去「合约设置」页；健康代理不足留在本页提示 */
   const setupOk = !!check?.approved && !!check?.apiKey && !!check?.followConfigReady;
   const needSetup = !setupOk && !following;
   /** 曾开启过一次后，底部大按钮不再出现，改用右上角小开关 */
@@ -157,7 +157,7 @@ export function StartTradingScreen() {
         <Text style={{ color: theme.textSecondary, textAlign: 'center', marginTop: 8, lineHeight: 20 }}>
           {following
             ? '开仓/平仓由后台按模板比例自动执行（开仓需点卡达标）'
-            : '请先在首页「开启合约」里配置 API Key 和合约模板，再回到这里打开开关。'}
+            : '请先在首页「合约设置」里配置 API Key、合约模板和意向投入金额，再打开开关。'}
         </Text>
 
         {loading ? (
@@ -202,7 +202,7 @@ export function StartTradingScreen() {
             ) : (
               <PrimaryButton
                 title={
-                  ready ? '开启自动合约' : setupOk ? '暂不可开启' : '前往开启合约'
+                  ready ? '开启自动合约' : setupOk ? '暂不可开启' : '前往合约设置'
                 }
                 onPress={toggle}
               />

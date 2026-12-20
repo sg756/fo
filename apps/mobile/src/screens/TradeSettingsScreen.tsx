@@ -5,8 +5,17 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { FollowConfigSection } from '../components/FollowConfigSection';
-import { ExchangeKeyApi, ExchangeKeyItem, IpWhitelist, IpWhitelistApi } from '../api/endpoints';
+import { PrimaryButton } from '../components/StatTile';
+import {
+  ExchangeKeyApi,
+  ExchangeKeyItem,
+  IpWhitelist,
+  IpWhitelistApi,
+  TradeApi,
+  TradeChecklist,
+} from '../api/endpoints';
 import { EXCHANGES } from '../api/exchanges';
+import { ApiError } from '../api/client';
 import { useTheme } from '../theme/ThemeContext';
 import { notify } from '../utils/notify';
 import type { RootStackParamList } from '../navigation/types';
@@ -20,13 +29,20 @@ export function TradeSettingsScreen() {
 
   const [keys, setKeys] = useState<ExchangeKeyItem[]>([]);
   const [whitelist, setWhitelist] = useState<IpWhitelist | null>(null);
+  const [check, setCheck] = useState<TradeChecklist | null>(null);
   const [loading, setLoading] = useState(true);
+  const [followBusy, setFollowBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [k, w] = await Promise.all([ExchangeKeyApi.list(), IpWhitelistApi.get()]);
+      const [k, w, c] = await Promise.all([
+        ExchangeKeyApi.list(),
+        IpWhitelistApi.get(),
+        TradeApi.checklist(),
+      ]);
       setKeys(k);
       setWhitelist(w);
+      setCheck(c);
     } catch {
       // ignore
     } finally {
@@ -46,6 +62,39 @@ export function TradeSettingsScreen() {
   }, {});
 
   const ips = whitelist?.ips ?? [];
+  const following = !!check?.followEnabled;
+  const setupOk = !!check?.approved && !!check?.apiKey && !!check?.followConfigReady;
+  const canStart = !!check?.canStart;
+  /** 曾开启过一次后，底部大按钮不再出现，改用右上角小开关，和合约状态页一致 */
+  const hasToggledOnce = !!check?.followStartedAt || following;
+
+  const toggleFollow = async () => {
+    if (!following && !setupOk) {
+      notify('还不能开启', check?.followConfigHint || '请先配置 API Key、合约模板和意向投入金额');
+      return;
+    }
+    if (!following && !canStart) {
+      notify('暂无健康代理', check?.channelHint || '暂无健康代理可用，请联系管理员');
+      return;
+    }
+    setFollowBusy(true);
+    try {
+      if (following) {
+        await TradeApi.stop();
+        notify('已停止', '已关闭自动合约，后台将不再为你合约');
+      } else {
+        await TradeApi.start();
+        notify('已开启', '已开启自动合约。后台采集信号后将为你自动开/平仓。');
+      }
+      await load();
+    } catch (e) {
+      const msg = e instanceof ApiError ? e.message : '请重试';
+      const channelFail = /健康代理|代理已满/.test(msg);
+      notify(channelFail ? '暂无健康代理' : '操作失败', msg);
+    } finally {
+      setFollowBusy(false);
+    }
+  };
 
   const copyAll = async (format: CopyFormat) => {
     if (!whitelist) return;
@@ -55,9 +104,38 @@ export function TradeSettingsScreen() {
     notify('已复制', format === 'comma' ? '逗号分隔' : format === 'space' ? '空格分隔' : '换行分隔');
   };
 
+  const headerToggle = hasToggledOnce ? (
+    <Pressable
+      onPress={toggleFollow}
+      disabled={followBusy}
+      hitSlop={8}
+      style={[
+        styles.headerBtn,
+        {
+          borderColor: following ? theme.danger : theme.primary,
+          opacity: followBusy ? 0.55 : 1,
+        },
+      ]}
+    >
+      {followBusy ? (
+        <ActivityIndicator size="small" color={following ? theme.danger : theme.primary} />
+      ) : (
+        <Text
+          style={{
+            color: following ? theme.danger : theme.primary,
+            fontSize: 12,
+            fontWeight: '700',
+          }}
+        >
+          {following ? '停止' : '开启'}
+        </Text>
+      )}
+    </Pressable>
+  ) : null;
+
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
-      <ScreenHeader title="合约设置" onBack={() => navigation.goBack()} />
+      <ScreenHeader title="合约设置" onBack={() => navigation.goBack()} right={headerToggle} />
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
         <Text style={[styles.sectionTitle, { color: theme.text }]}>交易所 API Key</Text>
         <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
@@ -157,7 +235,41 @@ export function TradeSettingsScreen() {
         )}
 
         <Text style={[styles.sectionTitle, { color: theme.text, marginTop: 20 }]}>合约模板</Text>
-        <FollowConfigSection />
+        <FollowConfigSection onChanged={load} />
+
+        <Text style={[styles.sectionTitle, { color: theme.text, marginTop: 20 }]}>合约开关</Text>
+        <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border, padding: 14 }]}>
+          <Text style={{ color: theme.text, fontWeight: '700' }}>
+            {following ? '自动合约已开启' : '自动合约未开启'}
+          </Text>
+          <Text style={{ color: theme.textMuted, fontSize: 12, marginTop: 6, lineHeight: 18 }}>
+            {hasToggledOnce
+              ? following
+                ? '停止后，后台将不再为你开仓或平仓。可在右上角停止。'
+                : '可在右上角重新开启。开启后由后台按信号自动开平仓。'
+              : following
+                ? '停止后，后台将不再为你开仓或平仓。'
+                : setupOk
+                  ? '配置完成后可在这里开启。开启后由后台按信号自动开平仓。'
+                  : check?.followConfigHint || '请先完成 API Key、合约模板和意向投入金额。'}
+          </Text>
+          {!hasToggledOnce ? (
+            <View style={{ marginTop: 14 }}>
+              {followBusy ? (
+                <ActivityIndicator color={theme.primary} />
+              ) : following ? (
+                <Pressable
+                  onPress={toggleFollow}
+                  style={[styles.stopBtn, { borderColor: theme.danger }]}
+                >
+                  <Text style={{ color: theme.danger, fontWeight: '700', fontSize: 16 }}>停止合约</Text>
+                </Pressable>
+              ) : (
+                <PrimaryButton title="开启合约" onPress={toggleFollow} />
+              )}
+            </View>
+          ) : null}
+        </View>
       </ScrollView>
 
       <Modal visible={copyOpen} transparent animationType="fade" onRequestClose={() => setCopyOpen(false)}>
@@ -199,6 +311,21 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     paddingVertical: 12,
     alignItems: 'center',
+  },
+  stopBtn: {
+    height: 48,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerBtn: {
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   mask: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' },
   sheet: { borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 18, paddingBottom: 28 },
