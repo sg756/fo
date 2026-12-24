@@ -914,7 +914,7 @@ model FollowTemplate {
   minInvestAmount Decimal @default(0) @db.Decimal(30, 10) @map("min_invest_amount")
   /// 仅自定义比例模板。勾上后开仓倍数 = 用户意向投入 / 比例基准本金
   userInvestRatio Boolean @default(false) @map("user_invest_ratio")
-  /// 首仓占自己合约账户 USDT 的百分比。仅 ruleKind=LADDER 使用
+  /// 首仓占自己合约账户 USDT + USDC + RWUSD 的百分比。仅 ruleKind=LADDER 使用
   firstOrderPct Decimal @default(0) @map("first_order_pct") @db.Decimal(10, 4)
   /// 开仓名义上限，占钱包余额的百分比。默认 50。0=不限制。仅 ruleKind=LADDER 使用
   maxOpenPct Decimal @default(50) @map("max_open_pct") @db.Decimal(10, 4)

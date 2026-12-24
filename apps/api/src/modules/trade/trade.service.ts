@@ -3477,15 +3477,12 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     return rows;
   }
 
-  /** 合约账户 USDT 总额缓存，避免同一轮信号对同一用户反复查余额 */
-  private usdtEquityCache = new Map<string, { at: number; usdt: number }>();
-  /** 开仓限制用的账户钱包。没有的币按 0，其他平台通常没有 RWUSD */
+  /** 首仓和开仓限制共用的账户钱包。USDT + USDC + RWUSD，没有的币按 0 */
   private ladderWalletCache = new Map<string, { at: number; total: number }>();
 
   /**
    * 账户比例模板的开仓数量。币种和方向跟信号，数量不跟信号数量对齐。
-   * 没有档位是首仓：名义金额 = 该信号结算币的合约余额 × 首仓百分比。
-   * USDT 永续用 USDT，USDC 永续用 USDC，跟信号产品码走，不读 BNFCR。
+   * 没有档位是首仓：名义金额 = 合约钱包（USDT + USDC + RWUSD）× 首仓百分比。
    * 余额由后台提前刷新，这里只读缓存，不下单时再查。
    * 已有 n 档时，下一笔用第 n 条倍率。平仓会把档位减 1，所以到顶后再平还能再开。
    * 首仓数量不够一张时，后面的倍率一律不开。
@@ -3685,13 +3682,12 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     if (!Number.isFinite(price) || price <= 0) {
       return { ok: false, error: '信号没有价格，无法按账户比例计算数量' };
     }
-    const asset = this.ladderMarginAsset(params.apiCode);
-    const equity = this.readFutureMargin(params.userId, params.exchange, 'future', asset);
+    const equity = this.readFutureAccountWallet(params.userId, params.exchange, 'future');
     if (equity == null) {
-      return { ok: false, error: `合约 ${asset} 余额还没刷新到，无法按首仓比例开仓` };
+      return { ok: false, error: '合约余额还没刷新到，无法按首仓比例开仓' };
     }
     if (!(equity > 0)) {
-      return { ok: false, error: `合约 ${asset} 为 0，无法按首仓比例开仓` };
+      return { ok: false, error: '合约钱包余额为 0，无法按首仓比例开仓' };
     }
     return { ok: true, equity, price, firstNotional: (equity * pct) / 100 };
   }
@@ -3729,36 +3725,9 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     return { ok: true };
   }
 
-  /** 跟开仓倍数同一套产品码：USDC 永续用 USDC，其余用 USDT。 */
-  private ladderMarginAsset(apiCode?: string | null): 'USDT' | 'USDC' {
-    const info = lookupApiCode(String(apiCode || ''));
-    return info?.kind === 'usdc-perp' ? 'USDC' : 'USDT';
-  }
-
   /**
-   * 合约保证金口径（账户比例开仓）。
-   * 币安联合保证金：RWUSD 可作为 U 本位保证金（USDT/USDC 永续都算）；盈亏记在结算币上，
-   * 结算币可为负，有效可用 ≈ 结算币 + RWUSD（按 1:1，略去 99.9% 折扣）。
-   */
-  private futureMarginUsdt(
-    assets: { asset?: string; total?: string | number }[],
-    asset: 'USDT' | 'USDC' = 'USDT',
-  ): number {
-    const rows = assets || [];
-    const signed = (name: string): number | null => {
-      const row = rows.find((a) => String(a.asset || '').trim().toUpperCase() === name);
-      if (!row) return null;
-      const n = Number(row.total ?? 0);
-      return Number.isFinite(n) ? n : null;
-    };
-    const credit = signed('RWUSD') ?? 0;
-    if (asset === 'USDC') return (signed('USDC') ?? 0) + credit;
-    return (signed('USDT') ?? signed('U') ?? signed('USD') ?? 0) + credit;
-  }
-
-  /**
-   * 限制开仓的分母。结算币正负都计入。
-   * RWUSD 只有币安这类账户才有，没有这一行就按 0，不要求其他平台也有。
+   * 首仓和限制开仓共用的分母：USDT + USDC + RWUSD。
+   * 结算币正负都计入。RWUSD 只有币安这类账户才有，没有这一行就按 0。
    * USDT 没有时依次看 U、USD。
    */
   private futureAccountWallet(
@@ -3846,29 +3815,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     return { ok: true };
   }
 
-  private futureMarginKey(
-    userId: string,
-    exchange: Exchange,
-    accountType: string | null | undefined,
-    asset: 'USDT' | 'USDC',
-  ): string {
-    const type = String(accountType || 'future').trim() || 'future';
-    return `${userId}|${exchange}|${type}|${asset}`;
-  }
-
-  /** 开仓只读缓存，不看出缓存写了多久。还没有过任何一次结果时返回 null，不打交易所。 */
-  private readFutureMargin(
-    userId: string,
-    exchange: Exchange,
-    accountType: string | null | undefined,
-    asset: 'USDT' | 'USDC',
-  ): number | null {
-    const hit = this.usdtEquityCache.get(this.futureMarginKey(userId, exchange, accountType, asset));
-    if (!hit) return null;
-    return hit.usdt;
-  }
-
-  /** 一次 QueryBalance 同时写入 USDT 和 USDC，开仓按产品码取其中一行。 */
+  /** 一次 QueryBalance 写入 USDT + USDC + RWUSD，首仓和开仓限制都读这一份。 */
   private async refreshFutureMargins(
     userId: string,
     exchange: Exchange,
@@ -3878,15 +3825,8 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
     try {
       const bal = await this.queryBalance(userId, exchange, type);
       const assets = bal.assets || [];
-      const now = Date.now();
-      for (const asset of ['USDT', 'USDC'] as const) {
-        this.usdtEquityCache.set(this.futureMarginKey(userId, exchange, type, asset), {
-          at: now,
-          usdt: this.futureMarginUsdt(assets, asset),
-        });
-      }
       this.ladderWalletCache.set(this.ladderWalletKey(userId, exchange, type), {
-        at: now,
+        at: Date.now(),
         total: this.futureAccountWallet(assets),
       });
       return true;

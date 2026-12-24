@@ -958,7 +958,7 @@ export function FollowTemplatesPage() {
                       placeholder="0.5"
                     />
                   </div>
-                  <p className="hint">没有这方向的仓时，名义金额 = 该用户合约里这一档结算币 × 这个百分比。USDT 永续用 USDT，USDC 永续用 USDC，跟信号的产品码走。平仓按这一档实际开出来的数量平。</p>
+                  <p className="hint">没有这方向的仓时，名义金额 = 该用户合约账户 USDT + USDC + RWUSD × 这个百分比。没有的币按 0。平仓按这一档实际开出来的数量平。</p>
                 </div>
                 <div className="tpl-ladder-block">
                   <div className="tpl-inline">

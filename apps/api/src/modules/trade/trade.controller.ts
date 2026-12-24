@@ -223,7 +223,7 @@ class UpsertFollowTemplateDto {
   @IsOptional() @IsNumber() @Min(0) minInvestAmount?: number;
   /** 仅自定义比例模板。勾上后按用户意向投入计算开仓倍数 */
   @IsOptional() @IsBoolean() userInvestRatio?: boolean;
-  /** 首仓占自己合约账户 USDT 的百分比。0 表示开仓仍用开仓倍数 */
+  /** 首仓占自己合约账户 USDT + USDC + RWUSD 的百分比。0 表示开仓仍用开仓倍数 */
   @IsOptional() @IsNumber() @Min(0) firstOrderPct?: number;
   /** 开仓名义超过钱包余额的该百分比后不再开仓。不传默认 50。0 表示不限制 */
   @IsOptional() @IsNumber() @Min(0) maxOpenPct?: number;
