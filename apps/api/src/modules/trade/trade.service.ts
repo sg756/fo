@@ -3797,7 +3797,7 @@ export class TradeService implements OnModuleInit, OnModuleDestroy {
   ): Promise<{ ok: true; skip?: false } | { ok: true; skip: true } | { ok: false; error: string }> {
     const pct = Number(params.maxOpenPct ?? 0);
     if (!(pct > 0)) return { ok: true };
-    if (pct > 100) return { ok: false, error: '限制开仓百分比无效' };
+    if (!Number.isFinite(pct)) return { ok: false, error: '限制开仓百分比无效' };
     const wallet = this.readFutureAccountWallet(params.userId, params.exchange, 'future');
     if (wallet == null) {
       return { ok: false, error: '合约余额还没刷新到，无法判断开仓限制' };

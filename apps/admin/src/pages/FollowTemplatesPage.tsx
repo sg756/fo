@@ -352,8 +352,8 @@ export function FollowTemplatesPage() {
     }
     const capText = String(maxOpenPct).trim();
     const cap = capText ? Number(capText) : 50;
-    if (ladder && (!Number.isFinite(cap) || cap < 0 || cap > 100)) {
-      toast('限制开仓百分比须为 0，或大于 0 且不超过 100', 'err');
+    if (ladder && (!Number.isFinite(cap) || cap < 0)) {
+      toast('限制开仓百分比须为 0，或大于 0', 'err');
       return;
     }
     const multipliers = addRules.map((x) => {
@@ -969,7 +969,7 @@ export function FollowTemplatesPage() {
                       placeholder="50"
                     />
                   </div>
-                  <p className="hint">超过余额的百分比就不再开仓了，只平仓。</p>
+                  <p className="hint">按持仓名义占余额的百分比限制，可以大于 100。超过就不再开仓，只平仓。0 表示不限制。</p>
                 </div>
                 <div className="tpl-ladder-block">
                   <label>补仓倍率</label>

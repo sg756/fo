@@ -225,7 +225,7 @@ class UpsertFollowTemplateDto {
   @IsOptional() @IsBoolean() userInvestRatio?: boolean;
   /** 首仓占自己合约账户 USDT + USDC + RWUSD 的百分比。0 表示开仓仍用开仓倍数 */
   @IsOptional() @IsNumber() @Min(0) firstOrderPct?: number;
-  /** 开仓名义超过钱包余额的该百分比后不再开仓。不传默认 50。0 表示不限制 */
+  /** 开仓名义超过钱包余额的该百分比后不再开仓。可大于 100。不传默认 50。0 表示不限制 */
   @IsOptional() @IsNumber() @Min(0) maxOpenPct?: number;
   /** 补仓倍率，按顺序。第 1 个是第一次补仓 */
   @IsOptional() @IsArray() addRules?: { multiplier?: number }[];
@@ -1105,8 +1105,8 @@ export class TradeAdminController {
       if (!Number.isFinite(firstOrderPct) || firstOrderPct <= 0 || firstOrderPct > 100) {
         throw new BadRequestException('首仓比例须大于 0 且不超过 100%');
       }
-      if (!Number.isFinite(maxOpenPct) || maxOpenPct < 0 || maxOpenPct > 100) {
-        throw new BadRequestException('限制开仓百分比须为 0，或大于 0 且不超过 100');
+      if (!Number.isFinite(maxOpenPct) || maxOpenPct < 0) {
+        throw new BadRequestException('限制开仓百分比须为 0，或大于 0');
       }
     }
     const addMultipliers: number[] = [];
